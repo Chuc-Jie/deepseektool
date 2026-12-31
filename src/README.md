@@ -1,21 +1,41 @@
-# 双端源码
+# 双端开发指南
 
-清单中单个 CSS 路径独立注入，非空 CSS 数组按列出顺序拼接后注入一次。每个片段都参与构建监听。调整顺序会影响层叠，尤其要保留响应式覆盖的位置。
+先看 [代码地图](../MAP.md) 确定模块和事件，再按 [验证台](../tests/README.md) 选回归测试。扩展专用逻辑见 [MV3 说明](../extension/README.md)，版本同步见 [发布指南](../RELEASE.md)。
 
-`ui/theme.css` 保留基础面板样式和扩展弹窗共用的主题变量，提取范围由 `@theme-start` 和 `@theme-end` 标记。设置控件放在 `ui/settings/`，功能样式放在对应的 `features/` 子目录。
+## 开发与构建
 
-`modules.json` 是组装顺序。首项 `metadata.txt` 保存用户脚本声明，版本与扩展 manifest 保持一致。JS 片段共享一个严格模式闭包，不是可单独 import 的 ES 模块。CSS 由组装器包装为 GM_addStyle。
+在仓库根目录使用 Node.js 24，首次运行 `npm ci`。修改 `src/` 后运行 `npm run build`，生成根目录用户脚本和 `dist/`。提交业务源码与同步生成的 `deepseektool.user.js`，不要直接编辑产物或提交 `dist/`。仅检查同步可用 `npm run check:user`。完整检查用 `npm run verify`。
 
-- 在 `core/config.js` 的 `settings` 中声明默认值、校验规则和内存赋值。新增条目自动参与恢复默认，文件夹数据等需要保留的用户内容应单独存储。
-- 本页用 `saveSetting(key, value)` 或 `saveSettings(entries)` 提交。跨页变更由 `syncSettings` 读取。两者均在整批更新后分发一次 `onSettingsChange(has)`，面板只在外部变更时通过 `onExternalSettingsChange` 刷新。仅重置时需要的清理放在 `onSettingsReset`。
-- `core/lifecycle.js` 提供 runtime.register；每个 id 唯一，按注册顺序初始化，反向销毁。init(signal) 的全局监听优先交给 signal；计时器、观察器在 destroy 中释放。同步钩子错误按功能记录，异步任务仍由功能处理。
-- `core/observer.js` 收集 records 与已连接的新增元素 added。功能按需实现 onMutation({ records, added }) 与 onSettingsChange(has)，勿在核心添加业务分支。
-- `features/` 中的表格、代码折叠、思考、文件夹、对话导出和代码图片导出按职责分文件。按需触发的导出不需要常驻监听。
-- 代码块工具栏通过 `onCodeImageExport(preEl)` 传递原始代码节点，由 `features/code-export/index.js` 打开弹窗。调整卡片布局时修改 `render.js` 的 `buildShot`，预览与 PNG 共用该入口。先从原始节点采集高亮色，只在克隆上清除折叠样式。
-- 对话导出由 `onConversationExport({ restart })` 触发。菜单传入 `false` 保留已有勾选，设置面板传入 `true` 开始新选择。`onClearConversationExportPrefs` 只清除记住的导出偏好。
-- `features/folder/index.js` 统一管理启停。文件夹数据通过 `store.js` 修改，原生侧栏适配放在 `sidebar.js`，刷新由 `scheduler.js` 合并调度。
-- `features/markdown/index.js` 组装对话导出，保留 `mdExportUnit` 入口。新增模块在 `modules.json` 里放到入口之前。记录缓存归 `records.js` 管理，选择状态归 `selection.js` 管理，确认导出时先复制选中键再退出选择。
-- `ui/` 包含样式、入口、设置与公共控件。各功能先注册，主入口最后启动观察器。
-- `core/composer.js` 管理输入框缓存和尺寸监听。回复提醒通过 `composer.locate()` 获取输入框与容器，表格、宽度拖柄和悬浮按钮通过 `onComposerResize(host)` 接收更新。面板通过 `onPanelVisibilityChange(open)` 通知开关状态，关闭时重新测量输入区。
+[modules.json](modules.json) 是两端唯一的业务组装清单。首项 `metadata.txt` 保存脚本声明。JS 片段共享一个严格模式闭包，顶层初始化按清单顺序执行。新建功能文件后将其加入清单，工厂放在使用它的入口之前，功能注册放在 `main.js` 之前，保留 `start.js` 在末尾。
 
-修改后运行 `npm run build`，提交源码和根目录用户脚本，不提交 dist。`npm run check:user` 校验同步，`node tests/lifecycle.mjs` 验证异常隔离与清理，浏览器回归见 tests/README.md。
+## 按改动选择入口
+
+| 改动 | 先看 | 重点验证 |
+| --- | --- | --- |
+| 设置、跨页同步、默认值 | `core/config.js`、`core/sync.js`、`ui/settings/` | 面板、本页写入失败、外部更新、重置保留用户内容 |
+| 新增常驻功能 | `core/lifecycle.js`、`core/observer.js` | 初始 DOM、局部更新、节点替换、关闭清理 |
+| 输入区、拖柄、悬浮入口 | `core/composer.js`、`features/widescreen.js`、`ui/width-handles.js`、`ui/launcher.js` | 容器替换、预览、取消、提交、窄窗口 |
+| 折叠、表格、思考 | `features/code-fold/index.js`、`features/table/scheduler.js`、`features/thinking/index.js` | 流式回复、用户手动操作、移除后重新挂载 |
+| 文件夹 | `features/folder/index.js` | 通过 `store.js` 修改数据，`sidebar.js` 适配站点，`scheduler.js` 合并刷新 |
+| 对话导出 | `features/markdown/index.js` | `records.js` 保存快照，`selection.js` 在退出选择前复制选中键，菜单保留勾选，面板重新选择 |
+| 代码图片 | `features/code-export/index.js` | `render.js` 的 `buildShot` 同时服务预览和 PNG，只清洗克隆，保留原节点高亮 |
+
+## 注册和通信
+
+- 用唯一的 `id` 调用 `runtime.register`。按注册顺序初始化、反向销毁。优先将全局监听交给 `init(signal)` 的信号，计时器、动画帧和观察器在 `destroy` 中清理。
+- `onMutation({ records, added })` 中按功能筛选。新增元素检查 `added`，文本和移除检查 `records`。避免每次流式输出重扫整页，注意过滤自身插入的节点。
+- 跨功能通知沿用 [运行时事件表](../MAP.md#31-运行时事件)。需要返回值时使用明确接口，如 `composer.locate()`。模块内依赖优先由入口传给工厂，避免跨目录操作私有缓存或计时器。
+- 运行时隔离钩子抛错及返回的 Promise 拒绝。导出任务自身仍需清理临时 DOM，处理失败和并发关闭。
+
+## 新增设置
+
+1. 在 `core/config.js` 声明存储键与 `settings` 条目，指定默认值、校验和内存赋值。配置表中的每个键都参与恢复默认。需保留的用户数据独立存储。
+2. 在 `ui/settings/panel.js` 维护 `sections`，复用 `controls.js`。通过 `saveSetting` 或 `saveSettings` 提交，检查返回值后再显示成功提示。
+3. 由功能的 `onSettingsChange(has)` 响应本页提交和外部重读。只有恢复默认需要的额外操作放进 `onSettingsReset`。同步写入可能只完成一部分，已保存项仍会生效。
+4. 扩展通过存储适配层通知其他页面。独立数据键如需同步，检查 `syncSettings` 的筛选及功能自己的重读逻辑。补充键表和回归测试。
+
+## 样式与主题
+
+单个 CSS 路径独立注入，非空 CSS 数组按列出顺序拼接后注入一次。所有片段都参与监听，注意响应式规则的覆盖顺序。设置控件放在 `ui/settings/`，功能样式放在对应的 `features/` 子目录。
+
+`ui/theme.css` 中的 `@theme-start` 和 `@theme-end` 标记共享主题变量范围。构建后运行 `node tests/panel-theme.mjs` 检查注入与弹窗主题。

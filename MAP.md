@@ -1,10 +1,8 @@
 # DeepSeek 功能增强工具箱 — 代码地图（MAP）
 
-页面样式按 `src/modules.json` 顺序注入。共享主题见 `src/ui/theme.css`，设置面板见 `src/ui/settings/`，代码折叠、代码图片导出、对话导出和表格样式与各自功能源码同目录。清单中的 CSS 数组共用一次注入。
+> 依据 [源码清单](src/modules.json) 与生成脚本（@version 5.11.0）整理。开发步骤见 [源码指南](src/README.md)，测试入口见 [验证台](tests/README.md)。
 
-> 依据 `deepseektool.user.js`（@version 5.11.0）实际代码整理，描述模块划分、数据流与运行时调度。
-
-当前开发入口为 `src/modules.json`，运行 `npm run build` 生成脚本与扩展。`core/lifecycle.js` 统一分发生命周期与设置变化，`core/observer.js` 分发增量变更。`ui/width-handles.js` 管理聊天区拖动，`features/table/follow.js` 协调长表表头与按钮。下文旧版调度细节仅供历史参考，以 `src/` 为准。
+从问题定位源码时，先查 §2 的存储键和 §3 的事件表，再到 §5 查看对应功能。§4 说明启动、变更和销毁，§6 用时序图串起设置与导出。下文相对源码路径以 `src/` 为根。
 
 ## 1. 载体与元信息（头部注释）
 
@@ -14,12 +12,14 @@
 | `@match` | `chat.deepseek.com` / `www.deepseek.com` / `deepseek.com` | 仅 DeepSeek Web 注入 |
 | `@run-at` | `document-end` | 见第 4 节：`readyState==='loading'` 挂 DOMContentLoaded，否则立即 `init()` |
 | `@grant` | `GM_addStyle` / `GM_getValue` / `GM_setValue` / `GM_registerMenuCommand` / `GM_notification` | 无网络、无跨域 GM_xhr |
-| `@require` | `html2canvas@1.4.1` | 表格与代码块的 PNG 导出（启动不加载逻辑依赖） |
-| 状态载体 | `GM_getValue`/`GM_setValue`（每次写入即时持久化） | 设置与文件夹数据分离两键 |
+| 图片依赖 | `html2canvas@1.4.1` | 用户脚本由管理器加载，扩展随内容脚本打包 |
+| 扩展注入 | `https://chat.deepseek.com/*` | 只在顶层页面运行，范围小于用户脚本。两端存储隔离，建议只启用一个 |
 
-## 2. 状态与存储（GM_* 键 → 全局变量镜像）
+[组装器](extension/assemble.mjs) 按清单把 JS 放进同一严格模式闭包。单个 CSS 路径独立注入，数组里的片段依次合并为一次注入，全部路径进入监听列表。调整数组顺序会改变层叠。共享主题变量放在 `ui/theme.css` 的标记之间，扩展从组装结果提取弹窗主题。详见 [扩展构建](extension/README.md)。
 
-> 模式：启动时 `loadSettings()` 统一读取并建立内存镜像；面板/开关改动时先写变量 → `GM_setValue` → 调即时重应用函数。扩展环境下监听 `chrome.storage.onChanged`，其他标签页修改设置时重新读取并热应用。
+## 2. 状态与存储
+
+[配置表](src/core/config.js) 在脚本求值时读取并规范化设置，兼容旧版宽度、表格列宽与思考显示值。[设置同步](src/core/sync.js) 负责本页提交、跨页重读和恢复默认。文件夹内容、置顶折叠态、对话导出偏好独立存储，恢复默认保留前两项，由对话模块清理导出偏好。代码图片偏好属于配置表。
 
 | 存储键 | 变量 | 默认 | 用途 / 面板控件 |
 | --- | --- | --- | --- |
@@ -57,87 +57,65 @@
 | `deepseek_code_export_enabled` | `codeExportEnabled` | true | 代码块「导出为图片」按钮总开关（关闭则移除全部导出按钮） |
 | `deepseek_code_image_prefs` | `codeImagePrefs` | null | 代码块导图样式记忆（JSON：背景 / 窗口样式 / 代码底色 / 内边距 / 字号 / 行高 / 导出倍率 / 投影 / 行号） |
 
-## 3. 模块总览
+## 3. 模块与依赖
 
 ```mermaid
-flowchart LR
-    subgraph Main["主 IIFE 闭包"]
-        Panel["⚙️ 统一控制面板<br/>openControlPanel + 控件工厂"]
-        Fold["代码块折叠<br/>addFoldButtonToCodeBlock"]
-        CodeBg["代码块外观<br/>applyCodeBlockBg（html 类 + CSS 变量）"]
-        Table["表格优化与导出<br/>applyTableStyles / 导出三格式"]
-        Think["AI 思考显示：兼容 / 预览 / 标题 / 官网"]
-        Keys["Ctrl+Enter 快捷键<br/>capture keydown"]
-    end
-    subgraph Folder["folderUnit 子闭包（可选）"]
-        FData["独立存储 v2"]
-        FPanel["文件夹面板 / 树形渲染"]
-        FMenu["⋯ 菜单注入 + 级联浮层"]
-    end
-    subgraph MdExport["mdExportUnit 子闭包（v5.0.0 新增 / v5.2.0 增 JSON，可选）"]
-        MScan["稳定键 + 来源快照<br/>scanAll 全对话扫描（虚拟列表）"]
-        MDialog["导出弹窗<br/>Markdown / JSON 格式卡 + 9 套模板 + 132px 缩微预览"]
-        MConv["DOM→Markdown 引擎<br/>13 条规则（无第三方库）"]
-        MFlow["勾选态<br/>复选框 + 通栏控制条 + 高亮"]
-    end
-    subgraph CodeImg["codeImageUnit 子闭包（v5.1.0 新增，可选）"]
-        CIBtn["导出按钮生命周期<br/>createCodeExportButton / applyCodeExportButtons"]
-        CIDialog["样式弹窗<br/>8 组控件 + Shadow DOM 实时预览"]
-        CIRender["离屏 iframe + html2canvas<br/>克隆 → 清洗 → 自建样式重排 → Canvas"]
-    end
-    DOM["页面 DOM"] --> Observer["统一 MutationObserver<br/>observeDOM 分流"]
-    Observer --> Fold
-    Observer --> Table
-    Observer --> Think
-    Think --> Preview["thinkPreview：分片分组与滚动跟随"]
-    Table --> Zoom["只读表格放大层"]
-    Observer --> Reminder["后台回复完成提醒"]
-    Observer --> Folder
-    GM["GM 存储"] <--> Panel
-    GM <--> FData
-    GM <--> MdExport
-    GM <--> CodeImg
-    Panel -->|"reapply 函数"| Fold & Table & Think
-    Panel -->|"applyCodeExportButtons"| CIBtn
-    Keys --> DOM
-    MFlow --> MScan --> MConv
-    MDialog --> MConv
-    MFlow --> DOM
-    MConv -->|"Blob 下载"| DOM
-    Fold -->|"createCodeExportButton"| CIBtn
-    CIBtn -->|"点击"| CIDialog
-    CIDialog --> CIRender
-    CIRender -->|"Blob 下载 / 剪贴板"| DOM
+flowchart TD
+    List["src/modules.json"] --> Build["extension/assemble.mjs"]
+    Build --> Script["deepseektool.user.js"]
+    Build --> Bundle["extension/build.mjs"]
+    Bundle --> MV3["dist/content.js"]
+    Script --> App["共享业务代码"]
+    MV3 --> Shim["预加载存储与 GM 适配"]
+    Shim --> App
+    App --> UI["菜单、设置、工具栏"]
+    UI --> Sync["core/sync.js"]
+    Sync --> Runtime["core/lifecycle.js"]
+    UI --> Runtime
+    Observer["core/observer.js"] --> Runtime
+    Composer["core/composer.js"] --> Runtime
+    Runtime --> Display["折叠、表格、思考、宽屏"]
+    Runtime --> Actions["文件夹、导出、快捷键、提醒"]
+    Runtime --> Views["设置刷新、拖柄、悬浮入口"]
 ```
 
-## 4. 初始化与统一 DOM 监听
+### 3.1 运行时事件
 
-### 4.1 `init()` 执行序列（幂等，仅一次）
+`runtime.dispatch` 在运行期间按注册顺序调用同名钩子，每次传递一个参数。它不等待异步任务，也不返回处理结果。表中的事件名是源码检索入口。
 
-1. 套用静态开关：`applyTableThemeClass` / `applyWideScreen` / `setTableButtonsAlways` / `applyCodeBlockBg`（写 `html` 类）。
-2. 代码块：`cleanupLegacyWrappers()`（清旧 wrapper）→ `deduplicateButtons()` → `processAllExistingCodeBlocks()` 全量补按钮（含「导出 → 折叠」次序归一）。
-3. 表格：`processAllTables()` 全量处理既有表格。
-4. 思考：兼容模式沿用折叠开关，预览和标题模式交给 `thinkPreview`，官网模式不接管。
-5. 文件夹：若开启 → `folderUnit.on()` + `folderUnit.schedule()`（不等首轮 DOM 变化）。
-6. `observeDOM()`：注册 body 级 MutationObserver。
-7. `resize` 事件 → 100ms 节流 `processAllTables()`（配合表格 fixed 布局的视口宽联动）。
+| 事件与参数 | 发起位置 | 接收方及行为 |
+| --- | --- | --- |
+| `onMutation({ records, added })` | `core/observer.js` | 折叠、表格、思考、文件夹、拖柄、输入区、提醒分别筛选变更 |
+| `onSettingsChange(has)` | `core/sync.js` | 各功能调用 `has(...keys)` 判断是否有任一关注键变更 |
+| `onExternalSettingsChange(changed)` | 同上 | `ui/settings/sync.js` 按键集合决定是否重建已打开的面板，跳过仅代码图片偏好等无关变更 |
+| `onSettingsReset` | 同上 | 对话导出清理偏好并退出选择 |
+| `onPanelVisibilityChange(open)` | `ui/settings/panel.js` | 悬浮按钮同步显隐，输入区在关闭后重新测量 |
+| `onComposerResize(host)` | `core/composer.js` | 表格、宽度拖柄、悬浮按钮更新位置，允许容器为空 |
+| `onReadingWidthChange(phase)` | `features/widescreen.js` | 表格区分拖动预览和正式提交 |
+| `onConversationExport({ restart })` | 菜单、设置面板 | `features/markdown/index.js` 保留或重启选择 |
+| `onClearConversationExportPrefs` | 设置面板 | 对话导出清除偏好并提示 |
+| `onCodeImageExport(preEl)` | 代码块工具栏 | `features/code-export/index.js` 打开对应代码的图片预览 |
 
-### 4.2 单一 MutationObserver 的分流（`observeDOM`）
+### 3.2 仍然存在的直接依赖
 
-对每次 `childList` mutation 的 `addedNodes` 做四路标记，互不串扰、增量处理：
+- 清单只定义拼接顺序。配置变量、控件工厂、提示和画布工具共享词法作用域，文件名无法限制访问。顶层初始化依赖的常量要先声明。
+- 调用方需要即时结果时保留直接接口。例如回复提醒读取 `composer.locate()`，拖柄和设置滑轨通过 `commitWideWidth` 提交。面板和悬浮入口共用 `openControlPanel`。
+- 功能内部仍有跨文件共享状态。例如 `features/code-fold/reset.js` 读取同目录 `index.js` 的按钮映射，`features/table/scheduler.js` 协调布局、跟随与按钮任务。调整这些状态时连同清理路径一起检查。文件夹和两类导出主要由各自的 `index.js` 组装工厂。
 
-| 信号 | 判定（matches/querySelector） | 处理 | 节流 / 防抖 |
-| --- | --- | --- | --- |
-| 代码块 | 新增 `pre` / 含 `pre` | 逐 `pre` `addFoldButtonToCodeBlock`（`data-fold-processed` 幂等） | 同步 |
-| 表格 | 新增 `table,tbody,thead,tfoot,tr,td,th,.ds-markdown` | `scheduleTableProcess()` → `processAllTables` | 200ms 防抖 |
-| 思考 | `.ds-think-content` 或标题变化 | 兼容模式重扫，预览与标题模式按消息更新 | 按模式调度 |
-| 文件夹 | 启用时筛选侧栏、会话、菜单与路由变更 | `folderUnit.schedule()` | 120ms 节流 |
+## 4. 启动与生命周期
 
-防自循环：新增节点增量处理 + `data-*` 幂等标记；面板/标签自身的插入不会产生新的 childList 风暴（folder 注释：面板插入只多触发一次自稳 tick）。
+1. 用户脚本由管理器提供 GM 接口。扩展从 `extension/src/content-entry.js` 预加载存储并挂载渲染依赖，再执行同一份业务代码。运行来源由构建环境确定，页面标记用于检测双端冲突。
+2. 脚本按清单读取配置、注册功能和菜单。末尾的 `start.js` 在文档仍加载时等待 `DOMContentLoaded`，否则立即调用 `main.js` 的 `init()`。
+3. `runtime.start()` 创建一次运行共用的 AbortSignal，按注册顺序调用 `init(signal)`。各功能先处理既有 DOM，最后注册的 `observer` 开始监听页面及存储事件。
+4. 主观察器监听 `body` 子树的子节点和文本变化。`records` 保留原始记录，`added` 仅含仍连接的新增元素。移除清理和流式文本更新需要检查原始记录。选择模式、尺寸和可见性可以有各自的局部观察器。
+5. 非页面缓存的 `pagehide` 触发 `runtime.stop()`，先中止信号，再逆序调用 `destroy`。进入往返缓存时保留当前状态。运行时按功能记录同步异常和返回的 Promise 拒绝，定时回调中的异常由功能自行处理。
+
 
 ## 5. 模块内部流程
 
 ### 5.1 代码块折叠
+
+`features/code-fold/index.js` 负责工具栏、手动操作和流式增长。新增节点补按钮，已有代码块的内容变化按帧检查阈值。重置逻辑见 `reset.js`，外观见 `background.js` 和同名 CSS。
 
 - **定位按钮容器** `findButtonContainer`：优先 `.code-info-button-text` → 兼容 `.ds-text-button` → 哈希容器兜底（选择器全面加固，不依赖哈希）。
 - **自动折叠**：`foldThreshold>0 && 行数>阈值`。预览模式（`previewLines>0`）用 `maxHeight` 截断 + `.ds-fold-preview::after " ..."`；否则 `display:none`。
@@ -151,6 +129,8 @@ flowchart LR
 - **主题隔离**：所有规则以 `body:not(.dark)` 限定，深色主题完全交还官网；分隔线仅使块高 +1px，无布局位移。
 
 ### 5.3 表格优化与导出
+
+`features/table/scheduler.js` 负责增量任务与宽度失效。`layout.js` 计算列宽，`follow.js` 更新可见区域内的表头与按钮，`buttons.js` 处理操作入口，`clone.js` 和 `export.js` 负责副本与导出。长表跟随还受输入区上沿限制。
 
 - **表格放大**：`table/zoom.js` 创建可独立滚动的只读副本，不搬动原表；Esc 或点遮罩退出。CSV 和 Markdown 按 `tableKeepCitations` 清洗引用，PNG 始终隐藏角标。
 
@@ -166,13 +146,11 @@ flowchart LR
 - **滚动宿主 `setTableScrollHost`**：优先 `.markdown-table-wrapper`（新结构，只加 `ds-table-scroll-wrapper` 类美化原生条），否则 `.ds-scroll-area`（加 `ds-table-scroll-host` 类 + `max-width:100%`）。父节点只有在自身 `overflowX` 为 `auto/scroll` 时才接受，**不再无条件回退到任意父节点**（`.ds-markdown` 的 padding 会被 `.ds-table-scroll-host` 规则归零）。退出时移除类名、还原原 `max-width` 并复位 `scrollLeft`。v5.7.2 起宿主用 `_scrollHostUsers` 做**引用计数**：多个表格共享同一个 `.ds-scroll-area` 时，只有最后一个使用者离开才清理类名 / `maxWidth`；表格被虚拟列表回收（MutationObserver `removedNodes`）时也会释放宿主，避免残留样式污染复用容器。
 - **配色**：由 `html.ds-table-auto`（半透明叠加）或 `html.ds-table-dual`（浅/深双规则）类驱动；`overflow-wrap:anywhere`；完成后 `opacity:1` 淡入（消除闪烁）。
 - **表头对齐 `applyTableHeadAlign`**：默认 `auto` 不写任何 `text-align`，保留 Markdown 的 `:--:` / `--:` 语义；仅当用户选「水平居中」时挂 `html.ds-table-head-center`，由 CSS `html.ds-table-head-center .ds-markdown th { text-align:center !important }` 接管（只作用于表头，不动单元格；弹窗预览与导出不受影响，PNG 导出在 `collectTableStyles` 里补同一规则保持一致）。
-- **空表格防护**：首行无单元格时直接返回（流式首帧常见），指纹变化后会自动重新处理。
-- **指纹稳定状态机**：`_tableFingerprints`（WeakMap）记录 `rows:cells`。首见立即应用；内容变化后重新进入稳定计数——连续 2 次指纹一致或 5s 超时后应用并 `done`，不再重复 reflow。
-- **宽度失效 `invalidateTableLayout`（v5.6.2，v5.7.2 扩展）**：表宽与列宽都是**绝对 px 快照**，容器容量一变就会溢出；而指纹只含 `rows:cells`，**宽度变化不在指纹内**，已 `done` 的表格会被 `processAllTables` 直接 `return`。故可用宽度变化时必须显式失效：`_tableFingerprints.delete(t)` → `processAllTables()`（走「首次见到」分支立即重排）→ `syncTableButtonPositions()`。调用点三处：`applyWideScreen`（消息区 1000 ↔ 840，实测 `.ds-markdown` 912 ↔ 752，用 `changed` 判断避免初始化多跑一轮）、`window.resize`（窗口 / 浏览器缩放）、**`ResizeObserver`（消息可见区宽度，覆盖侧栏收放 / 分屏 / 滚动条出现等不触发 window.resize 的容器级变化）**。v5.7.2 起增加**宽度签名去重**：把当前所有 `.ds-markdown.clientWidth` 拼成字符串，签名相同则只同步按钮位置、不做全量测量（窗口仅高度变化、`resize` 与 `ResizeObserver` 双触发时省掉一轮）。
-  ⚠ **只调 `processAllTables()` 而不清指纹 = 什么都没做**：`resize` 回调曾长期这样空转（2026-10-17 审计定位）。DOM 观察器也救不了：它是 `observe(body, {childList:true})`，不监听 attributes，且宽屏 class 挂在 `<html>` 上。
+- **增量布局**。首次扫描已有表格，后续由 `collectTableMutation` 收集受影响的表格。即使行数和文本长度相同，替换内容也会重新布局。`_tableFingerprints` 是记录已处理节点的 WeakSet，待处理节点放入 `dirtyTables` 去重。空闲 200 ms 或累计 800 ms 后刷新。移除节点时释放关联状态，放大层副本不进入布局队列。
+- **宽度失效**。窗口、容器或阅读宽度变化时，`invalidateTableLayout` 比较消息区宽度签名。签名相同只同步按钮位置，列宽算法、填充或溢出策略切换则强制重算。内容变更独立进入增量队列。
 - **导出**：三格式共用 `getCleanTableClone`（深拷贝 + 摘导出按钮/脚本标记 + 清 fixed/宽度/`min-width` 等内联样式）。
   **PNG 传 `{keepColGroup:true}` 保留列宽**，再用 `scaleCloneColumns(clone, srcW, targetW)` 把列宽从页面宽度等比换算到导出宽度（逐列取整、误差补到最后一列，保证 Σcol 精确等于目标宽；上限 `TABLE_EXPORT_MAX_WIDTH=1200`）——导出图的列宽分配与页面一致。CSV/MD 仍移除 `<colgroup>`（只读文本）：
-  - 📸 PNG：隔离 iframe（srcdoc + `collectTableStyles` 收集页面样式与兜底配色）→ `html2canvas scale:3` → blob 下载；**纸底**由 `getExportCanvasBg()` 跟随页面深浅（沿祖先链取首个不透明背景色，兜底 深 `#1a1a22`/浅 `#ffffff`）；**文字色/链接/行内代码**由 `collectTableStyles(sourceTable)` 抄取页面表格内 `th`/`td`（color）、`a`（color + `text-decoration-line`）、`code`（color + `background-color`）的实际计算样式写进兜底规则（iframe 无 `.ds-markdown` 祖先、不继承页面 color，不显式取值会在深色纸底上落回黑字 / 默认 #0000EE 蓝链接 / 灰底 code）；**圆角**受开关 `tableExportRounded` 控制 —— `applyRoundedCorners` 用 `destination-in` 把四角裁成透明（半径按 `canvas宽/元素CSS宽` 换算并 clamp，且**须先 `setTransform(1,0,0,1,0,0)` 重置** html2canvas 残留的变换矩阵，否则蒙版错位、裁剪失效）；
+  - 📸 PNG：隔离 iframe（srcdoc + `collectTableStyles` 收集页面样式与兜底配色）→ `html2canvas，目标倍率 3，由 exportScale 按画布尺寸限制` → blob 下载；**纸底**由 `getExportCanvasBg()` 跟随页面深浅（沿祖先链取首个不透明背景色，兜底 深 `#1a1a22`/浅 `#ffffff`）；**文字色/链接/行内代码**由 `collectTableStyles(sourceTable)` 抄取页面表格内 `th`/`td`（color）、`a`（color + `text-decoration-line`）、`code`（color + `background-color`）的实际计算样式写进兜底规则（iframe 无 `.ds-markdown` 祖先、不继承页面 color，不显式取值会在深色纸底上落回黑字 / 默认 #0000EE 蓝链接 / 灰底 code）；**圆角**受开关 `tableExportRounded` 控制 —— `applyRoundedCorners` 用 `destination-in` 把四角裁成透明（半径按 `canvas宽/元素CSS宽` 换算并 clamp，且**须先 `setTransform(1,0,0,1,0,0)` 重置** html2canvas 残留的变换矩阵，否则蒙版错位、裁剪失效）；
   - 📄 CSV：UTF-8 BOM + 引号/逗号/换行转义；
   - 📝 MD：复制到剪贴板；保留 `code`/`**`/`*` 行内语法、`|` 转义、`<br>` 折为空格。
 - **显隐**：`.table-internal-buttons` 默认 hover 显示；`html.ds-export-always`（`setTableButtonsAlways`）强制常显。
@@ -189,8 +167,7 @@ flowchart LR
 - **定位**：`findThinkTitleBar` 从正文向上、`findThinkContent` 从标题栏向上，均在最近的 `.ds-message` 处停止，避免跨消息误取；标题栏选择器为 `div[class*="_5ab5d64"]`，文本匹配 `已思考|正在思考|思考中|Thinking|Thought`。
 - **折叠执行** `processAllThinkingSections`：`simulateClickThinking` 开（默认）→ 直接 `titleBar.click()`（实测思考中 / 已完成都能收起，收起状态保持到思考结束）；关 → 仅给正文加 `data-ds-script-collapsed` 并由定向样式 `#ds-think-css-mode` 隐藏（不写 inline）。同一条消息的多个思考分片共享标题栏，按标题栏 `Set` 去重，避免点两次（折叠又展开）。
 - **用户展开豁免**：capture 点击监听区分脚本点击（`_scriptClickTarget`）与用户点击。用户在折叠态点击 → 在 `.ds-message` 上写 `data-ds-user-think-expanded="true"`，本次页面生命周期内自动扫描跳过该消息；用户再次点击收起时撤销豁免。CSS 模式下用户点击被拦截并直接显示正文，避免 DeepSeek 把「本已展开、只是视觉隐藏」的思考切到折叠。
-- **重扫触发**：`MutationObserver` 的 `childList` 新增 `.ds-think-content` 时 150ms 后扫描；标题栏内部的 `characterData`（「正在思考」→「已思考」）同样置 `hasNewThinking` —— 旧版漏了这条，导致新回复永远不折叠。
-- **开关与清理**：`reapplyThinkingSections` 开 → 绑定点击监听、按模式准备样式并扫描；关 → 移除 CSS 模式样式、清除 `data-ds-script-collapsed` / inline display / 用户豁免。`init` 先 `cleanupThinkState()` 清掉旧版本残留的 `#ds-think-hide`、inline `display:none` 与旧标记。
+- **增量与清理**。由 `features/thinking/index.js` 按模式分流。兼容模式通过 `queueThought` 合并变更，预览与标题模式由 `preview.js` 接收记录。切换模式或销毁时清理旧的监听、标记与样式。
 - **已知边界**：原生点击折叠后正文节点被卸载，「导出思考过程」需要在页面上先手动展开该条（导出弹窗已有提示）。关闭总开关不会自动展开已经由原生折叠的区域，但不会再自动折叠，用户点击标题即可展开。另外，向上滚动加载更早消息时官网虚拟列表自身会出现内容弹性跳动（实测关闭折叠后同样存在，幅度未见放大），**目前暂时没有办法解决**；面板已在「自动折叠思考区域」下方标注提示。
 
 ### 5.5 对话文件夹管理（folderUnit）
@@ -225,7 +202,7 @@ flowchart LR
 
 `document` capture `keydown`（`ctrlEnterEnabled` && 目标为 `TEXTAREA` && Enter）：
 
-- `Ctrl/Cmd+Enter` → `preventDefault+stopPropagation` 后派发**不带修饰**的 Enter（让官方按 Enter 发送语义处理），`_supressNextEnter` 吞掉自身派发的一次；
+- `Ctrl/Cmd+Enter` 先拦截，再派发无修饰键的 Enter。通过 `forwarded` 引用识别自身派发的事件。
 - 纯 `Enter`（无修饰、非 Shift）→ `stopPropagation`（改为换行、不再发送）；
 - `Shift+Enter` → 不拦截（保持原生换行）。
 
@@ -249,7 +226,7 @@ flowchart LR
 自包含闭包，**不引入任何第三方 Markdown 库**。总链路：**勾选 → 弹窗选格式 →（Markdown：内容模板）→ 转换 → 下载**。
 两种产物共用同一条提取与转换管线：Markdown 拼成一份文档，JSON 装成「一条消息一条记录」的结构。
 
-**入口**：油猴菜单「导出对话」→ `beginExportFlow()`；或面板「📄 对话导出 → 开始选择」（先关面板再进勾选态）。
+菜单和面板均通过 `onConversationExport` 进入。菜单保留当前勾选，面板先检查开关并关闭遮罩，再请求重新选择。清除偏好走独立事件，恢复默认另外退出选择。
 
 #### 5.7.1 稳定键与来源快照（长对话能导全的根基）
 
@@ -373,7 +350,7 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 总链路：**克隆代码块 → 清洗 → 离屏自建样式重排 → `html2canvas` 渲染 → Blob**（沿用表格导出的「克隆 + 隔离」铁律）。
 
 **按钮生命周期**
-- `createCodeExportButton(preEl)`：造按钮（`ICON_EXPORT_IMAGE` + 「导出」文字），点击 `codeImageUnit.open(preEl)`；
+- `createCodeExportButton(preEl)` 在点击时分发 `onCodeImageExport`，由 `code-image` 钩子接收原始 `preEl`。
 - `applyCodeExportButtons(on)`：开关切换时遍历全部 `pre` 按需增删导出按钮（**只动导出按钮，不碰折叠按钮**）；
 - `addFoldButtonToCodeBlock` 内两类按钮**各自判重**（旧写法只判折叠按钮即 `return`，会漏掉导出按钮）；`deduplicateButtons` 与 `reapplyFoldToAllCodeBlocks` 均对 `['.ds-fold-btn', '.ds-code-export-btn']` **成对处理**——只删折叠按钮会让导出按钮残留、且 `append` 到末尾造成两按钮顺序错乱；
 - **按钮次序约定「导出 → 折叠」**（导出是主动作）：增量路径**先建导出、后建折叠**；`ensureButtonOrder()` 做幂等归一（顺序已正确时不产生任何 DOM 变更），并由 `processAllExistingCodeBlocks()` 对已处理节点复跑，兜住脚本热更新后残留的旧顺序。
@@ -383,7 +360,7 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 
 **渲染 `renderToCanvas(preEl, opts)`**
 - 组装 DOM：`.ds-shot-root`（背景 = `bgCssOf(opts.bg)` + padding）＞ `.ds-shot-card`（`theme.bg` + 可选投影）＞ 可选 `.ds-shot-bar`（macOS 三点）＞ `.ds-shot-body` ＞ 清洗后的 `<pre>`；
-- ⚠️ **`.ds-shot-card` 必须带 `position:relative`**（不是装饰，删了即复现）：`html2canvas@1.4.1` 分层渲染会把「未定位的 `inline-block`」元素的背景归到靠后的绘制分组，卡片底色因此排到子元素背景**之后**，把 macOS 三点整块反盖（实测红点像素 424 → 0，**与代码长短无关**，29 行同样复现）。定位后卡片归入 `positioned` 分组，恢复「先卡片底色、后子元素」的正确顺序，且不改变任何布局与画布尺寸。`audit-code-image.js` §6 已加静态防线守住这一条；
+- `.ds-shot-card` 需要保留 `position:relative`，以便 html2canvas 在卡片背景之后绘制窗口按钮，避免三色圆点被背景覆盖。
 - `buildShot` 返回样式和卡片节点。离屏 iframe 加载完成后直接挂载节点，避免长代码重复解析。加载超时为 2 秒。
 - `exportScale` 按画布尺寸限制倍率，`backgroundColor:null` 保留透明背景。渲染结束或失败时在 `finally` 中移除 iframe。
 
@@ -392,7 +369,7 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 - `harvestTokenColors(root)`：在**原 DOM** 上按 `.token` 类名读计算色 → 「导出底色 == 页面底色」时优先采用（完全还原官网观感，并自动覆盖官网后续新增的 token 类型）。⚠️ **必须早于 `cloneCodeBlockPre`**：克隆体已脱离文档，`getComputedStyle` 一律取不到值。
 - `THEME_LIGHT` / `THEME_DARK` 自建色板（Prism 常见类型：comment / keyword / string / attr-name / attr-value / tag / selector / atrule / function / operator / number / constant / property / punctuation …）→ 底色与页面**不一致**时兜底，防明暗串味。
 
-`opts.theme` 显式给定即用它；为空时随 `body.dark` 判明暗底（首次打开自动跟随页面，之后按记忆的选项）。预览（Shadow DOM）与导出共用同一份 `liveColors`，保证两者同色。
+显式设置 `opts.theme` 时采用指定配色，否则根据 `body.dark` 选择。预览与导出都通过 `buildShot` 从原始代码采集颜色。
 
 **行号（CSS counter）**
 启用时追加 `.ds-shot-root pre{counter-reset:…}` / `pre > span{counter-increment:…}` / `span::before{content:counter(…)}`——Prism 按行分包，导出强制 `white-space:pre`（**不折行**，卡片按最长行自适应宽度），逻辑行 = 视觉行 1:1，行号天然对齐。（注：官网 `pre` 的计算样式实为 `white-space:pre-wrap`，仅因实测最宽行 829px < 内容宽 858px 才未折行。）
@@ -403,15 +380,12 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 
 **弹窗 `openDialog(preEl)`**
 - 8 组控件：背景色板（8 套）/ 窗口样式（macOS 三点 · 无框）/ 代码底色（浅 · 深）/ 内边距 / 字号 / 行高（滑杆）/ 导出倍率（1x·2x·3x）/ 其他（投影 + 行号开关）；
-- 预览在 **Shadow DOM** 内渲染（`renderPreview` 复用 `buildShotCss` + `buildShotDom`），隔离官网 `.token` 规则；`requestAnimationFrame` 里按容器宽等比 `scale` 并同步 `wrap` 尺寸；
-- 任一改动 → 30ms 防抖 `refreshPreview()` → 重渲染预览 + `savePrefs(opts)` 落库 `deepseek_code_image_prefs`；
-- `_busy` 防重入（导出中禁用两按钮）；`Esc` / 点遮罩 / 关闭按钮退出，`closeDialog` 清空 shadowRoot。
+- 预览与最终图片共用 `render.js` 的 `buildShot`。预览放在 Shadow DOM，控件变化由 `preview.refresh()` 延迟 30 ms 合并，再渲染和保存偏好。
+- 导出期间禁用操作按钮。关闭弹窗时销毁预览和键盘监听，异步任务返回时检查弹窗身份，避免旧任务关闭新窗口。
 
 ### 5.9 统一控制面板（`openControlPanel` + 控件工厂）
 
-**构建**：单函数内联建整棵树，每次打开重建（`overlay.remove()` 后重新生成，避免状态残留）。
-左侧导航 `NAV_ITEMS`(7) + `NAV_EXTRA`(2) 与右侧 `sections`(9) 是两张并列表，key 一一对应；
-「代码块折叠 / 外观 / 导出」已合并为 `fold` 分区，相关设置项同页展示。
+`ui/settings/panel.js` 每次打开时根据同一份 `sections` 创建导航和内容。`ui/settings/controls.js` 提供控件，`ui/settings/sync.js` 负责外部变更后的刷新。
 分区内容统一包进 `.ds-p-card`。设置项一律由控件工厂产出行式 `.ds-setting-item`：
 `createSettingRow`（外壳）/ `createNumberSetting` / `createToggleSetting` / `createSelectSetting`。
 
@@ -425,21 +399,14 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 展开时测 `dropdown.offsetHeight` 与滚动区可视底部，下方不足而上方便够 → 加 `drop-up`
 （`top:auto; bottom:calc(100% + 6px)`）向上展开。
 
-**令牌**：面板用 `--dsp-*`（挂 `.ds-panel`，深色由 `body.dark .ds-panel` 覆盖），
-导出弹窗用 `--ds-md-*`（挂 `body`）。两套**各自独立定义、不互相 var 引用**（面板不反向依赖导出功能），
-语义等价项靠 `audit-panel-tokens.js` 断言同值（v5.6.1 起纳入 `run-all-verify` 第 ⑫ 项）。
-`ctrl-bg↔surface` / `content-bg↔surface-2` 属语义不同（弹窗=遮罩上的半透明玻璃层，面板=实色分层容器），
-深色必然不等，审计只打印对照不断言。
+面板与扩展菜单共享 `--dst-*` 主题变量，对话导出另用 `--ds-md-*`。`tests/panel-theme.mjs` 检查两种配色、变量引用和样式组装。
 
 #### 5.9.1 页面内设置入口（`ensureSettingsFab` / `positionSettingsFab`，v5.8.0）
 
 - **创建**：`init()` 调用 `ensureSettingsFab()`，在 `body` 末尾挂一个 38×38 的 `button#ds-settings-fab.ds-settings-fab`（内联齿轮 SVG，`aria-label="设置"`、`data-tooltip="设置"`）。已存在则跳过，幂等。
 - **位置**：CSS 默认 `right: calc(48px + env(safe-area-inset-right, 0px))` / `bottom: calc(25px + env(safe-area-inset-bottom, 0px))`，与常见「设置」FAB 动作同位。
-- **窄屏避让**：`positionSettingsFab()` 取最靠底部、面积最大的可见输入框（`textarea` / `[contenteditable]` / `[role="textbox"]`，排除面板与弹窗内的控件），再向上找到含 `button` 的输入区外壳；若默认按钮矩形与外壳相交，则把按钮移到外壳上方 12px、右缘与外壳对齐（`right = vw - rect.right`）。计算按「视口 + 输入区矩形」签名去重，位置未变不写内联样式。
-- **重算时机**：`init`、窗口 `resize`、`visualViewport.resize`、DOM 观察器每轮分流末尾（SPA 异步渲染输入区）。
-- **显隐**：`openControlPanel()` 打开时 `hidden = true`；统一关闭函数 `closeOverlay()`（✕ / 底部关闭 / 点击遮罩 / 进入勾选态 / 恢复默认重建）恢复显示并重新定位。勾选态由 CSS `.ds-md-selection-active .ds-settings-fab` 隐藏。
-- **主题**：浅色白底深色齿轮；`body.dark` 下深蓝底浅色齿轮；悬停 / `:focus-visible` 在左侧显示深色气泡提示。
-- **测试注意**：面板测试 harness（`test-panel-deps.js`）只拼接 `openControlPanel` 区段，不含 FAB 函数；故 `closeOverlay`/打开逻辑只用 `typeof scheduleSettingsFabPosition === 'function'` 守卫，不直接调用模块级函数。
+- **避让**。输入框筛选、缓存与容器尺寸监听属于 `core/composer.js`。窗口、可视视口或容器改变尺寸，输入框替换或面板关闭时，按帧合并测量。按钮与输入区相交时移到其上方。
+- **显隐**。`ui/launcher.js` 响应面板显隐和输入区尺寸事件。回复提醒直接读取输入区定位结果，即使不加载悬浮按钮也可查找发送状态。
 
 ### 5.10 宽屏宽度滑轨（`applyWideScreen` + `WIDE_WIDTH_*`，v5.9.0；三档时代的实现见 v5.7.0）
 
@@ -450,19 +417,13 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
   **不写死像素**，拖动滑轨无需刷新页面。
 - **作用域（v5.7.2 明确）**：选择器优先 `[class*="ds-virtual-list-items"]:has(.ds-markdown)`，保留旧的内联 style 子串条件兜底；
   只覆盖**消息列表**。输入区 / 新对话页仍继承 `:root` 的 840px —— 这是设置面板「消息区加宽，宽度可调」的定义边界，不是遗漏。
-- **滑轨**（`WIDE_WIDTH_MIN` / `MAX` / `STEP` / `DEFAULT` = 840 / 1320 / 20 / 1000）：面板用 `input[type=range]`，
-  840 即官网默认宽度（滑到最左等同关闭宽屏），默认 1000 = 旧「标准」档，升级后老用户宽度不变。
-  读取时 `normalizeWideWidth`（104 行）做 clamp + 20px 网格对齐；旧枚举键只迁移一次。
+- **滑轨与拖柄**。`ui/width-handles.js` 支持双侧拖动、Esc 取消与双击关闭。宽度范围 840–1320 px，步长 20，默认 1000。拖到 840 仍保持宽屏开启。
 - **生效边界（重要）**：数值是**绝对上限**而非相对增量，
   净增 = `min(可用宽, 设定值) − min(可用宽, 840)`。
   可用宽 ≤ 840 时默认态已无留白可收，滑轨封顶 —— 实测 1102 视口（可用 753）时宽屏净增约 0（测量显示 1px，属取整/滚动条误差），
   1252 视口（可用 991）时 +151。窄窗口下「宽屏无效」是设计使然，不是缺陷。
-- **重算联动**：拖动滑轨同样改变可用宽度，故 `applyWideScreen` 在「class 状态变化」或
-  「宽屏开启且数值变化」时调用 `invalidateTableLayout()`；宽屏关着时改宽度不改布局，不触发重算。
-  拖动中走 `skipInvalidate`（只写变量与读数、不重排），松手统一重排；模块级 `_wideLayoutPx`（1221 行）做脏标记，
-  兜住「松手时 prevPx 已等于 nextPx、needsRelayout 为 false、表格停在旧列宽」。
-  实测 1994 视口：840 / 1000 / 1160 / 1320 下 `.ds-markdown` 752 / 912 / 1072 / 1232，表格同步重排。
-- **透视（v5.9.0）**：`createRangeSetting` 内 1085–1121 行。按住滑轨时给 wrap 加 `.ds-peek-target`、overlay 加 `.ds-peek`：
+- **重排**。拖柄预览分发 `preview`，滑轨用 `previewWideWidth(value, false)` 更新样式。两者都不持久化中间值。提交走 `commitWideWidth`，取消则恢复最新配置。`_wideLayoutPx` 标记待重排，实际需要重排时分发 `commit`，由表格模块处理。
+- **透视**。`createRangeSetting` 在按住滑轨时给 wrap 加 `.ds-peek-target`、overlay 加 `.ds-peek`，
   遮罩去底色与 `backdrop-filter`，面板/侧栏/主体去背景边框阴影，`.ds-panel` 及 `*` 设 `visibility:hidden` 保留布局
   （不重排，避免指针脱手），目标滑轨及 `*` 强制 `visible`，再用 `box-shadow: 0 0 0 8px` 光晕做不占布局的底。
   复原由 `stopPeek`（清 timer + 摘监听）负责，触发点：`pointerup`（延 90ms，早于 change 且覆盖「按下未拖动无 change」）、
@@ -475,44 +436,36 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 
 ```mermaid
 sequenceDiagram
-    participant P as DeepSeek 页面
-    participant M as 主闭包
-    participant O as observeDOM(单一 MutationObserver)
-    participant F as folderUnit（可选）
-    participant G as GM 存储
-
-    Note over P,G: 页面加载
-    P->>M: document-end / DOMContentLoaded → init()
-    M->>G: 读取全部设置键（GM_getValue）
-    M->>P: 套用 html 主题/宽屏 class + --ds-wide-max-width 宽度/恒显类 + 全量扫描既有 pre/table/思考
-    alt 文件夹已开启
-        M->>F: on() + schedule()
-        F->>P: 注入面板 / 标签 / ⋯ 菜单 / 归档隐藏
+    participant UI as 面板或拖柄
+    participant S as core/sync.js
+    participant G as GM 存储接口
+    participant R as runtime
+    participant F as 功能模块
+    UI->>S: saveSetting 或 saveSettings
+    loop 按输入顺序逐项处理
+        S->>G: 写入规范化值
+        alt 同步返回
+            S->>S: 更新内存并记录键
+        else 同步抛错
+            S->>R: 通知已保存项并请求面板刷新
+            S->>UI: 存储错误事件，停止后续写入
+        end
     end
-    M->>O: observe(document.body)
-
-    Note over P,G: 流式回复 → 新增节点
-    P-->>O: 新增 pre / tr,td / .ds-think-content / 任意元素
-    O->>M: 增量：补折叠按钮（同步）
-    O->>M: scheduleTableProcess（200ms）→ 表格指纹稳定后应用样式+按钮
-    O->>M: 按显示模式更新思考区域
-    opt 提醒已开启且后台回复完成
-        M->>P: 请求固定文案的系统通知
+    opt 整批成功且有提交项
+        S->>R: onSettingsChange
+        R->>F: 按关注键应用
+        opt 恢复默认
+            S->>R: onSettingsReset
+        end
     end
-    alt 文件夹开启
-        O->>F: schedule（120ms）→ 重扫/重绘树
+    opt 扩展收到其他标签的变更
+        G->>S: ds-storage-changed
+        S->>S: 重读相关键
+        S->>R: onSettingsChange 和 onExternalSettingsChange
     end
-
-    Note over P,G: 用户操作面板（即时生效）
-    P->>M: GM_registerMenuCommand → openControlPanel
-    M->>G: GM_setValue 写入
-    M->>P: reapply 函数即时重建（折叠/表格/思考/文件夹开关）
-
-    Note over P,G: 表格导出（PNG/CSV/MD）
-    P->>M: 点击 📸/📄/📝
-    M->>M: getCleanTableClone 清洗克隆
-    M->>G: PNG 走隔离 iframe + html2canvas；MD 走 clipboard
 ```
+
+同步失败不会回滚此前已写入的键。扩展的同步返回只表示本页缓存已更新。异步持久化失败时，`extension/src/gm-shim.js` 处理错误和存储重读，详见 [扩展说明](extension/README.md)。
 
 ### 6.1 对话导出（`mdExportUnit`，v5.0.0 / JSON 于 v5.2.0）
 
@@ -523,9 +476,9 @@ sequenceDiagram
     participant P as DeepSeek 页面（虚拟列表）
     participant C as sourceCache（内存）
 
-    U->>E: 菜单「导出对话」/ 面板「开始选择」
+    U->>E: onConversationExport，菜单保留勾选，面板重新选择
     E->>P: 注入复选框 + 控制条，body 加 ds-md-selection-active
-    Note over E,C: 每次进入都是新会话：清空 selectedKeys / sourceCache / orderList
+    Note over E,C: 仅开始新选择时清空上一轮记录与勾选
     E->>C: rememberMessages() 快照当前可见消息（键 = vk:<虚拟列表项键>）
 
     U->>E: 点「全选」→ ensureScanned()
@@ -570,11 +523,11 @@ sequenceDiagram
     participant I as 离屏 iframe
 
     U->>N: 点击代码块右上角「导出」
-    N->>C: open(preEl)
+    N->>C: runtime.dispatch → onCodeImageExport(preEl)
     C->>C: closeDialog → extractLang → opts = DEFAULT_OPTS ⊕ loadPrefs()
     C->>U: 弹出样式窗 + Shadow DOM 预览（首次自动跟随页面明暗）
     U->>C: 调任一控件 → 改 opts
-    C->>C: 30ms 防抖 refreshPreview → renderPreview + savePrefs(deepseek_code_image_prefs)
+    C->>C: 30ms 防抖 refresh → renderPreview + savePrefs
     U->>C: 点「下载 PNG」或「复制图片」
     C->>C: buildShot 采集高亮色、克隆清洗并组装卡片
     C->>I: 加载空白 iframe

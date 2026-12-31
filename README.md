@@ -155,6 +155,8 @@
 
 ### 八、贡献与致谢
 
+开发从 [源码指南](src/README.md) 开始。模块职责和事件流见 [代码地图](MAP.md)，双端验证见 [测试说明](tests/README.md)，扩展加载与调试见 [MV3 说明](extension/README.md)。
+
 - **@Chuc-Jie**（友野YouyEr）— 作者/维护者：编写主脚本、功能收编与发布
 - **@wha4up** — 社区贡献者：提出 [PR #1](https://github.com/Chuc-Jie/deepseektool/pull/1)，为 v4.7.0 引入表格 Markdown 一键复制、导出克隆清洗复用、发送快捷键等方向；[PR #2](https://github.com/Chuc-Jie/deepseektool/pull/2) 贡献思考预览、表格放大与引用处理、后台提醒及多项稳定性改进，本项目按模块兼容移植。
 - 感谢每一位在评论区反馈与建议的用户 🙏

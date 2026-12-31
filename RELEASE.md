@@ -30,33 +30,32 @@
 
 | # | 文件 | 位置 | 形式 |
 |---|---|---|---|
-| 1 | `deepseektool.user.js` | 头部注释 | `// @version      5.0.0` |
-| 2 | `deepseektool.user.js` | 关于页 | `createInfoIntro('版本', 'DeepSeek 功能增强工具箱 v5.0.0')` |
+| 1 | `src/metadata.txt` | 脚本声明 | `// @version      5.0.0` |
+| 2 | `src/ui/settings/panel.js` | `aboutVersion` 的用户脚本回退值 | `return '5.0.0';` |
 | 3 | `README.md` | **第 1 行标题** | `## DeepSeek 功能增强工具箱 v5.0.0` |
-| 4 | `MAP.md` | **第 3 行引文** | `> 依据 \`deepseektool.user.js\`（@version 5.0.0）实际代码整理…` |
+| 4 | `MAP.md` | 第 3 行引文 | `@version 5.0.0` |
 | 5 | `CHANGELOG.md` | 文件顶部新增条目 | `## v5.0.0 (YYYY-MM-DD)` |
 | 6 | `extension/manifest.json` | `version` 字段 | `"version": "5.0.0"` |
 
 > `scriptcat-description.md` **不含版本号**（它是发布页文案），无需改版本号，但要改功能内容（见 §三）。
 
 ### 一键核对命令
+在仓库根目录执行。先从源码生成两端产物，再检查这六处版本号。提交源码与生成的 `deepseektool.user.js`，不要直接编辑生成文件。
 
 ```bash
-# 应当只剩 CHANGELOG/README 历史条目里的旧版本号
-grep -rn "4\.11\.1" --include="*.md" --include="*.js" . | grep -v "^\./\.git/"
-```
-
-用脚本核对更可靠（历史条目会大量包含旧版本号，肉眼容易误判）：
-
-```bash
-node -e "const f=require('fs');const u=f.readFileSync('deepseektool.user.js','utf8');
-const m=u.match(/@version\s+([\d.]+)/)[1];const a=u.match(/功能增强工具箱 v([\d.]+)/)[1];
-const r=f.readFileSync('README.md','utf8').split('\n')[0].match(/v([\d.]+)/)[1];
-const p=f.readFileSync('MAP.md','utf8').match(/@version ([\d.]+)/)[1];
-const c=f.readFileSync('CHANGELOG.md','utf8').match(/## v([\d.]+)/)[1];
-const e=JSON.parse(f.readFileSync('extension/manifest.json','utf8')).version;
-console.log('@version',m,'| 关于页',a,'| README',r,'| MAP',p,'| CHANGELOG',c,'| 扩展',e);
-console.log([m,a,r,p,c,e].every(x=>x===m)?'✓ 6 处一致':'✗ 不一致');"
+npm run build
+npm run check:user
+node -e "const read=p=>require('node:fs').readFileSync(p,'utf8');
+const versions=[
+  read('src/metadata.txt').match(/@version\s+([\d.]+)/)[1],
+  read('src/ui/settings/panel.js').match(/const aboutVersion[\s\S]*?return '([\d.]+)'/)[1],
+  read('README.md').split('\n')[0].match(/v([\d.]+)/)[1],
+  read('MAP.md').split('\n')[2].match(/@version ([\d.]+)/)[1],
+  read('CHANGELOG.md').match(/## v([\d.]+)/)[1],
+  JSON.parse(read('extension/manifest.json')).version
+];
+console.log(versions);
+require('node:assert/strict').equal(new Set(versions).size,1);"
 ```
 
 ---
@@ -65,7 +64,7 @@ console.log([m,a,r,p,c,e].every(x=>x===m)?'✓ 6 处一致':'✗ 不一致');"
 
 | 文件 | 位置 | 要点 |
 |---|---|---|
-| `deepseektool.user.js` | `// @description` | 一句话功能罗列，**新增大功能必须写进去** |
+| `src/metadata.txt` | `// @description` | 一句话功能罗列，**新增大功能必须写进去** |
 | `scriptcat-description.md` | 引用块（`>` 开头那段） | 同样是功能一句话 |
 | `scriptcat-description.md` | 「📖 简介」段 | 若新增功能改变了产品定位，需同步 |
 
@@ -84,10 +83,10 @@ console.log([m,a,r,p,c,e].every(x=>x===m)?'✓ 6 处一致':'✗ 不一致');"
 
 | 情况 | 要改的地方 |
 |---|---|
-| 新增 `STORAGE_*` 常量 | `MAP.md` §2 表；`deepseektool.user.js` 头部常量区（含注释与默认值） |
-| 新增 `@grant` | `deepseektool.user.js` 头部；`scriptcat-description.md`「兼容性」段（如需说明） |
-| 新增 `@require`（外部依赖） | `deepseektool.user.js` 头部；`scriptcat-description.md`「🛠️ 兼容性」的「外部依赖」行 |
-| 新增 `@match` | `deepseektool.user.js` 头部；`scriptcat-description.md`「🛠️ 兼容性」的「适用站点」行 |
+| 新增 `STORAGE_*` 常量 | `MAP.md` §2 表；`src/core/config.js`（含注释与默认值） |
+| 新增 `@grant` | `src/metadata.txt`；`scriptcat-description.md`「兼容性」段（如需说明） |
+| 新增 `@require`（外部依赖） | `src/metadata.txt`；`scriptcat-description.md`「🛠️ 兼容性」的「外部依赖」行 |
+| 新增 `@match` | `src/metadata.txt`；`scriptcat-description.md`「🛠️ 兼容性」的「适用站点」行 |
 
 ---
 
@@ -131,8 +130,8 @@ git status --short && git log --oneline -3
 # 4) 功能是否已写入 4 份文档
 grep -l "<新功能关键词>" README.md CHANGELOG.md MAP.md scriptcat-description.md
 
-# 5) 项目自带的测试台（见 .workbuddy/research/）
-#    静态审计 / 选择与弹窗 / 虚拟列表扫描 / 边界 / 静态规格 / 转换回归
+# 5) 执行完整回归，浏览器配置见 tests/README.md
+npm run verify
 ```
 
 ---
