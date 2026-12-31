@@ -30,10 +30,7 @@
     const shortcut = createShortcut(document);
     runtime.register({
         id: 'shortcut',
-        init(signal) {
-            shortcut.setEnabled(ctrlEnterEnabled);
-            document.addEventListener('ds-shortcut-change', () => shortcut.setEnabled(ctrlEnterEnabled), { signal });
-        },
+        init() { shortcut.setEnabled(ctrlEnterEnabled); },
         onSettingsChange(has) { if (has(STORAGE_CTRL_ENTER)) shortcut.setEnabled(ctrlEnterEnabled); },
         destroy() { shortcut.setEnabled(false); },
     });

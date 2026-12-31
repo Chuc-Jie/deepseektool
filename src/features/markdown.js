@@ -1963,6 +1963,10 @@
 
     runtime.register({
         id: 'markdown',
+        onSettingsReset() {
+            mdExportUnit.clearPrefs();
+            mdExportUnit.stopSelection();
+        },
         onSettingsChange(has) {
             if (has(STORAGE_MD_EXPORT_ENABLED) && !mdExportEnabled) mdExportUnit.stopSelection();
         },

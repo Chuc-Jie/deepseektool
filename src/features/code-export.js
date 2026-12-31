@@ -76,8 +76,7 @@
             return {};
         }
         function savePrefs(p) {
-            codeImagePrefs = p;
-            try { GM_setValue(STORAGE_CODE_IMAGE_PREFS, JSON.stringify(p)); } catch (_) { /* 忽略 */ }
+            try { saveSetting(STORAGE_CODE_IMAGE_PREFS, JSON.stringify(p)); } catch (_) { /* 忽略 */ }
         }
 
         // ---------- 语言提取（来自 banner 文案，排除操作按钮文字） ----------

@@ -40,49 +40,41 @@
     const STORAGE_MD_EXPORT_APPEND_DATE = 'deepseek_md_export_append_date'; // 文件名附加日期（默认开，避免重名覆盖）
     const LEGACY_MD_KEYS = ['deepseek_md_export_reasoning', 'deepseek_md_export_answer_only'];
 
-    // 设置的内存镜像：启动时与跨标签同步时都由 loadSettings() 统一刷新。
-    let foldThreshold = 20;
-    let previewLines = 0;
-    let enablePreviewLines = false;
-    let tableButtonsEnabled = true;
-    let tableButtonsAlways = false;
+    // 启动、跨页同步和本页写入都通过设置定义更新内存镜像。
+    let foldThreshold;
+    let previewLines;
+    let enablePreviewLines;
+    let tableButtonsEnabled;
+    let tableButtonsAlways;
     const STORAGE_THINK_DISPLAY = 'deepseek_think_display_mode';
     const STORAGE_THINK_PREVIEW_HEIGHT = 'deepseek_think_preview_height';
     const STORAGE_THINK_PREVIEW_MIN = 'deepseek_think_preview_min';
     const STORAGE_TABLE_KEEP_CITATIONS = 'deepseek_export_keep_cites';
     const STORAGE_NOTIFY_DONE = 'deepseek_notify_done';
-    let thinkDisplayMode = 'legacy';
-    let thinkPreviewHeight = 200;
-    let thinkPreviewMin = 300;
-    let tableKeepCitations = true;
-    let notifyOnDone = false;
-    let autoCollapseThinking = true;
-    let simulateClickThinking = true;
-    let tableThemeMode = 'auto';
-    let tableHeadAlign = 'auto';
-    let tableWidthAlgo = null;
-    let tableFill = 'fill';
-    let tableOverflow = 'scroll';
-    let wideScreen = false;
-    let wideScreenWidth = WIDE_WIDTH_DEFAULT;
-    let folderManagerEnabled = false;
-    let ctrlEnterEnabled = false;
-    let pinGroupCollapsible = false;
-    let codeBgEnhance = true;
-    let codeBgLevel = 'light';
-    let tableExportRounded = true;
-    let mdExportEnabled = true;
-    let mdExportAppendDate = true;
-    let codeExportEnabled = true;
-    let codeImagePrefs = null;
-
-    // 枚举设置脏值兜底：非法值写回默认值，避免面板下拉显示空白、逻辑走进未定义分支。
-    // 写回存储是必要的 —— 只在内存里兜底会让脏值每次启动都重新出现。
-    function normalizeEnum(key, value, allowed, fallback) {
-        if (allowed.indexOf(value) !== -1) return value;
-        GM_setValue(key, fallback);
-        return fallback;
-    }
+    let thinkDisplayMode;
+    let thinkPreviewHeight;
+    let thinkPreviewMin;
+    let tableKeepCitations;
+    let notifyOnDone;
+    let autoCollapseThinking;
+    let simulateClickThinking;
+    let tableThemeMode;
+    let tableHeadAlign;
+    let tableWidthAlgo;
+    let tableFill;
+    let tableOverflow;
+    let wideScreen;
+    let wideScreenWidth;
+    let folderManagerEnabled;
+    let ctrlEnterEnabled;
+    let pinGroupCollapsible;
+    let codeBgEnhance;
+    let codeBgLevel;
+    let tableExportRounded;
+    let mdExportEnabled;
+    let mdExportAppendDate;
+    let codeExportEnabled;
+    let codeImagePrefs;
 
     // 宽屏宽度归一：夹到 [840, 1320] 并对齐 20px 网格 —— 滑轨只能落在网格上，
     // 而旧值可能是任意整数（或迁移前的档位 px）。四舍五入而非截断，脏值不会单向漂移。
@@ -94,69 +86,63 @@
         return Math.min(WIDE_WIDTH_MAX, WIDE_WIDTH_MIN + steps * WIDE_WIDTH_STEP);
     }
 
-    // 启动读取全部；跨页同步只读取变化键。迁移与校验沿用同一入口。
-    const settingReaders = new Map([
-        [STORAGE_FOLD_THRESHOLD, key => { foldThreshold = GM_getValue(key, 20); }],
-        [STORAGE_PREVIEW_LINES, () => {
-            previewLines = GM_getValue(STORAGE_PREVIEW_LINES, 0);
-            enablePreviewLines = previewLines > 0;
-        }],
-        [STORAGE_TABLE_BUTTONS_ENABLED, key => { tableButtonsEnabled = GM_getValue(key, true); }],
-        [STORAGE_TABLE_BUTTONS_ALWAYS, key => { tableButtonsAlways = GM_getValue(key, false); }],
-        // 保留没有模式键时的旧折叠偏好；兼容 PR 早期使用的 hidden。
-        [STORAGE_THINK_DISPLAY, key => {
-            const mode = GM_getValue(key, 'legacy');
-            thinkDisplayMode = mode === 'hidden' ? 'title'
-                : normalizeEnum(key, mode, ['legacy', 'preview', 'title', 'native'], 'legacy');
-        }],
-        [STORAGE_THINK_PREVIEW_HEIGHT, key => {
-            const n = GM_getValue(key, 200);
-            thinkPreviewHeight = Number.isFinite(n) ? Math.max(80, Math.min(500, Math.round(n))) : 200;
-        }],
-        [STORAGE_THINK_PREVIEW_MIN, key => {
-            const n = GM_getValue(key, 300);
-            thinkPreviewMin = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 300;
-        }],
-        [STORAGE_TABLE_KEEP_CITATIONS, key => { tableKeepCitations = GM_getValue(key, true) !== false; }],
-        [STORAGE_NOTIFY_DONE, key => { notifyOnDone = GM_getValue(key, false) === true; }],
-        [STORAGE_AUTO_COLLAPSE_THINKING, key => { autoCollapseThinking = GM_getValue(key, true); }],
-        [STORAGE_SIMULATE_CLICK_THINKING, key => { simulateClickThinking = GM_getValue(key, true); }],
-        [STORAGE_TABLE_THEME_MODE, key => { tableThemeMode = normalizeEnum(key, GM_getValue(key, 'auto'), ['auto', 'dual'], 'auto'); }],
-        [STORAGE_TABLE_HEAD_ALIGN, key => { tableHeadAlign = normalizeEnum(key, GM_getValue(key, 'auto'), ['auto', 'center'], 'auto'); }],
-        [STORAGE_TABLE_WIDTH_ALGO, () => {
-            tableWidthAlgo = GM_getValue(STORAGE_TABLE_WIDTH_ALGO, null);
-            if (tableWidthAlgo !== 'smart' && tableWidthAlgo !== 'equal') {
-                tableWidthAlgo = GM_getValue(LEGACY_TABLE_WIDTH_MODE, null) === 'equal' ? 'equal' : 'smart';
-                GM_setValue(STORAGE_TABLE_WIDTH_ALGO, tableWidthAlgo);
-            }
-        }],
-        [STORAGE_TABLE_FILL, key => { tableFill = normalizeEnum(key, GM_getValue(key, 'fill'), ['fill', 'compact'], 'fill'); }],
-        [STORAGE_TABLE_OVERFLOW, key => { tableOverflow = normalizeEnum(key, GM_getValue(key, 'scroll'), ['scroll', 'squeeze'], 'scroll'); }],
-        [STORAGE_WIDE_SCREEN, key => { wideScreen = GM_getValue(key, false); }],
-        [STORAGE_WIDE_WIDTH, () => {
-            const savedWideWidth = GM_getValue(STORAGE_WIDE_WIDTH, null);
-            if (typeof savedWideWidth === 'number' && isFinite(savedWideWidth)) {
-                wideScreenWidth = normalizeWideWidth(savedWideWidth);
-                if (wideScreenWidth !== savedWideWidth) GM_setValue(STORAGE_WIDE_WIDTH, wideScreenWidth);
-            } else {
-                wideScreenWidth = normalizeWideWidth(LEGACY_WIDE_LEVEL_PX[GM_getValue(STORAGE_WIDE_LEVEL, '')] || WIDE_WIDTH_DEFAULT);
-                GM_setValue(STORAGE_WIDE_WIDTH, wideScreenWidth);
-            }
-        }],
-        [STORAGE_FOLDER_MANAGER, key => { folderManagerEnabled = GM_getValue(key, false); }],
-        [STORAGE_CTRL_ENTER, key => { ctrlEnterEnabled = GM_getValue(key, false); }],
-        [STORAGE_PIN_COLLAPSIBLE, key => { pinGroupCollapsible = GM_getValue(key, false); }],
-        [STORAGE_CODE_BG, key => { codeBgEnhance = GM_getValue(key, true); }],
-        [STORAGE_CODE_BG_LEVEL, key => { codeBgLevel = normalizeEnum(key, GM_getValue(key, 'light'), ['light', 'medium', 'strong'], 'light'); }],
-        [STORAGE_TABLE_EXPORT_ROUNDED, key => { tableExportRounded = GM_getValue(key, true); }],
-        [STORAGE_MD_EXPORT_ENABLED, key => { mdExportEnabled = GM_getValue(key, true); }],
-        [STORAGE_MD_EXPORT_APPEND_DATE, key => { mdExportAppendDate = GM_getValue(key, true); }],
-        [STORAGE_CODE_EXPORT_ENABLED, key => { codeExportEnabled = GM_getValue(key, true); }],
-        [STORAGE_CODE_IMAGE_PREFS, key => { codeImagePrefs = GM_getValue(key, null); }],
+    // 默认值同时用于首次读取和恢复默认。文件夹数据和置顶展开状态不参与重置。
+    const settings = new Map([
+        [STORAGE_FOLD_THRESHOLD, { fallback: 20, assign(value) { foldThreshold = value; } }],
+        [STORAGE_PREVIEW_LINES, { fallback: 0, assign(value) { previewLines = value; enablePreviewLines = value > 0; } }],
+        [STORAGE_TABLE_BUTTONS_ENABLED, { fallback: true, assign(value) { tableButtonsEnabled = value; } }],
+        [STORAGE_TABLE_BUTTONS_ALWAYS, { fallback: false, assign(value) { tableButtonsAlways = value; } }],
+        [STORAGE_THINK_DISPLAY, { fallback: 'legacy', assign(value) { thinkDisplayMode = value; }, allowed: ['legacy', 'preview', 'title', 'native'] }],
+        [STORAGE_THINK_PREVIEW_HEIGHT, { fallback: 200, assign(value) { thinkPreviewHeight = value; }, normalize: n => Number.isFinite(n) ? Math.max(80, Math.min(500, Math.round(n))) : undefined }],
+        [STORAGE_THINK_PREVIEW_MIN, { fallback: 300, assign(value) { thinkPreviewMin = value; }, normalize: n => Number.isFinite(n) ? Math.max(0, Math.round(n)) : undefined }],
+        [STORAGE_TABLE_KEEP_CITATIONS, { fallback: true, assign(value) { tableKeepCitations = value !== false; } }],
+        [STORAGE_NOTIFY_DONE, { fallback: false, assign(value) { notifyOnDone = value === true; } }],
+        [STORAGE_AUTO_COLLAPSE_THINKING, { fallback: true, assign(value) { autoCollapseThinking = value; } }],
+        [STORAGE_SIMULATE_CLICK_THINKING, { fallback: true, assign(value) { simulateClickThinking = value; } }],
+        [STORAGE_TABLE_THEME_MODE, { fallback: 'auto', assign(value) { tableThemeMode = value; }, allowed: ['auto', 'dual'] }],
+        [STORAGE_TABLE_HEAD_ALIGN, { fallback: 'auto', assign(value) { tableHeadAlign = value; }, allowed: ['auto', 'center'] }],
+        [STORAGE_TABLE_WIDTH_ALGO, { fallback: 'smart', assign(value) { tableWidthAlgo = value; }, allowed: ['smart', 'equal'] }],
+        [STORAGE_TABLE_FILL, { fallback: 'fill', assign(value) { tableFill = value; }, allowed: ['fill', 'compact'] }],
+        [STORAGE_TABLE_OVERFLOW, { fallback: 'scroll', assign(value) { tableOverflow = value; }, allowed: ['scroll', 'squeeze'] }],
+        [STORAGE_WIDE_SCREEN, { fallback: false, assign(value) { wideScreen = value; } }],
+        [STORAGE_WIDE_WIDTH, { fallback: WIDE_WIDTH_DEFAULT, assign(value) { wideScreenWidth = value; }, normalize: normalizeWideWidth }],
+        [STORAGE_FOLDER_MANAGER, { fallback: false, assign(value) { folderManagerEnabled = value; } }],
+        [STORAGE_CTRL_ENTER, { fallback: false, assign(value) { ctrlEnterEnabled = value; } }],
+        [STORAGE_PIN_COLLAPSIBLE, { fallback: false, assign(value) { pinGroupCollapsible = value; } }],
+        [STORAGE_CODE_BG, { fallback: true, assign(value) { codeBgEnhance = value; } }],
+        [STORAGE_CODE_BG_LEVEL, { fallback: 'light', assign(value) { codeBgLevel = value; }, allowed: ['light', 'medium', 'strong'] }],
+        [STORAGE_TABLE_EXPORT_ROUNDED, { fallback: true, assign(value) { tableExportRounded = value; } }],
+        [STORAGE_MD_EXPORT_ENABLED, { fallback: true, assign(value) { mdExportEnabled = value; } }],
+        [STORAGE_MD_EXPORT_APPEND_DATE, { fallback: true, assign(value) { mdExportAppendDate = value; } }],
+        [STORAGE_CODE_EXPORT_ENABLED, { fallback: true, assign(value) { codeExportEnabled = value; } }],
+        [STORAGE_CODE_IMAGE_PREFS, { fallback: null, assign(value) { codeImagePrefs = value; } }],
     ]);
 
-    function loadSettings(keys = settingReaders.keys()) {
-        for (const key of keys) settingReaders.get(key)?.(key);
+    function normalizeSetting(def, value) {
+        if (def.allowed && !def.allowed.includes(value)) return def.fallback;
+        return def.normalize ? def.normalize(value) ?? def.fallback : value;
+    }
+
+    function loadSettings(keys = settings.keys()) {
+        for (const key of keys) {
+            const def = settings.get(key);
+            if (!def) continue;
+            const migrate = key === STORAGE_TABLE_WIDTH_ALGO || key === STORAGE_WIDE_WIDTH;
+            const saved = GM_getValue(key, migrate ? null : def.fallback);
+            let value = saved;
+            if (key === STORAGE_TABLE_WIDTH_ALGO && !def.allowed.includes(saved)) {
+                value = GM_getValue(LEGACY_TABLE_WIDTH_MODE, null) === 'equal' ? 'equal' : def.fallback;
+            } else if (key === STORAGE_WIDE_WIDTH && !Number.isFinite(saved)) {
+                value = LEGACY_WIDE_LEVEL_PX[GM_getValue(STORAGE_WIDE_LEVEL, '')] || def.fallback;
+            } else if (key === STORAGE_THINK_DISPLAY && saved === 'hidden') {
+                value = 'title';
+            }
+            const normalized = normalizeSetting(def, value);
+            def.assign(normalized);
+            if ((migrate && normalized !== saved) || (def.allowed && normalized !== value)) {
+                GM_setValue(key, normalized);
+            }
+        }
     }
 
     loadSettings();

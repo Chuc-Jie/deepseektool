@@ -44,15 +44,12 @@
     // 840px 是有效宽屏值；只有显式恢复官网布局才关闭模式。
     function commitWideWidth(width, enabled = true) {
         const value = normalizeWideWidth(width);
-        if (wideScreenWidth !== value) {
-            wideScreenWidth = value;
-            GM_setValue(STORAGE_WIDE_WIDTH, value);
-        }
-        if (wideScreen !== enabled) {
-            wideScreen = enabled;
-            GM_setValue(STORAGE_WIDE_SCREEN, enabled);
-        }
-        finishWidePreview();
+        const entries = [];
+        if (wideScreenWidth !== value) entries.push([STORAGE_WIDE_WIDTH, value]);
+        if (wideScreen !== enabled) entries.push([STORAGE_WIDE_SCREEN, enabled]);
+        if (!entries.length) return finishWidePreview();
+        document.documentElement.classList.remove('ds-wide-preview');
+        saveSettings(entries);
     }
 
     runtime.register({

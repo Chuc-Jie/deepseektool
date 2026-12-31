@@ -6,7 +6,7 @@
 | --- | --- |
 | `npm test` | 单元与 DOM 回归，不重建产物；源码变更后先执行 `npm run build` |
 | `npm run test:unit` | 单文件一致性、生命周期、存储失败与乱序回执、菜单重试、双端冲突识别 |
-| `npm run test:dom` | 代码折叠、表格增量与资源释放、图片任务隔离及导出边界 |
+| `npm run test:dom` | 设置面板、跨页同步、恢复默认、代码折叠、表格增量与资源释放、图片任务隔离及导出边界 |
 | `npm run test:perf` | 300 条消息、1000 会话、无效归档和批量刷新；耗时仅供本机对比 |
 | `npm run test:browser` | 使用已有构建产物，在临时 Chromium 配置中验证 MV3 与油猴脚本 |
 | `npm run verify` | 构建后依次运行上述测试和菜单、面板及导出主题检查 |

@@ -858,14 +858,6 @@
     })();
 
     // 本页操作和跨标签同步共享同一启停路径。
-    const folderEnabledChanged = (nowEnabled, silent = false) => {
-        if (nowEnabled !== folderRuntimeEnabled) {
-            if (nowEnabled) folderUnit.on();
-            else folderUnit.off();
-        }
-        if (!silent) showToast(nowEnabled ? '对话文件夹管理已开启' : '对话文件夹管理已关闭');
-    };
-
     let folderRuntimeEnabled = false;
     runtime.register({
         id: 'folder',
@@ -878,7 +870,10 @@
             if (refresh) folderUnit.schedule();
         },
         onSettingsChange(has) {
-            if (has(STORAGE_FOLDER_MANAGER)) folderEnabledChanged(folderManagerEnabled, true);
+            if (has(STORAGE_FOLDER_MANAGER) && folderManagerEnabled !== folderRuntimeEnabled) {
+                if (folderManagerEnabled) folderUnit.on();
+                else folderUnit.off();
+            }
             if (has(STORAGE_PIN_COLLAPSIBLE)) folderUnit.setPinCollapsible(pinGroupCollapsible);
             if (has(STORAGE_FOLDER_DATA, STORAGE_PIN_COLLAPSED)) folderUnit.refreshData();
         },
