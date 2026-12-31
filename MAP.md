@@ -502,7 +502,7 @@ sequenceDiagram
     else 选 JSON（无模板层）
         U->>E: 点 JSON 卡 → finishJson()
     end
-    E->>E: 快照 selectedKeys → 关弹窗 → 退出勾选态（必须先快照，stopSelection 会清空）
+    E->>E: 关闭弹窗 → onConfirm 复制 selectedKeys → 退出勾选态并用副本导出
     alt Markdown
         E->>E: buildMarkdown()：逐键取源 → 模板装饰 → 13 条规则转换 → --- 连接
         E->>P: Blob(text/markdown) → <a download> → 文件名按 FilenameGenerator 规则
