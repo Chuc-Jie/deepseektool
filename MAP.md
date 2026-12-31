@@ -357,7 +357,17 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 
 ### 5.8 代码块导出为图片（`codeImageUnit` 子闭包，v5.1.0 新增）
 
-自包含闭包，**零新增依赖 / 零新增权限**，且**不改动页面原 DOM**。
+源码位于 `src/features/code-export/`，由 `index.js` 组装。保持原有依赖与权限，所有清洗操作只作用于副本。
+
+| 文件 | 职责 |
+| --- | --- |
+| `source.js` | 提取语言、克隆代码、移除折叠样式和工具栏 |
+| `theme.js` | 背景预设、主题色板、页面高亮色采集与样式生成 |
+| `preferences.js` | 合并默认值和历史偏好，通过配置入口保存 |
+| `render.js` | 构建预览和 PNG 共用的卡片，在离屏 iframe 内渲染画布 |
+| `preview.js` | 更新 Shadow DOM、缩放预览、取消延迟任务 |
+| `controls.js`、`dialog.js` | 创建选项、管理弹窗与导出按钮状态 |
+| `output.js` | PNG 编码、文件命名、下载与复制 |
 总链路：**克隆代码块 → 清洗 → 离屏自建样式重排 → `html2canvas` 渲染 → Blob**（沿用表格导出的「克隆 + 隔离」铁律）。
 
 **按钮生命周期**
@@ -372,8 +382,8 @@ Markdown `text/markdown;charset=utf-8`、JSON `application/json;charset=utf-8`�
 **渲染 `renderToCanvas(preEl, opts)`**
 - 组装 DOM：`.ds-shot-root`（背景 = `bgCssOf(opts.bg)` + padding）＞ `.ds-shot-card`（`theme.bg` + 可选投影）＞ 可选 `.ds-shot-bar`（macOS 三点）＞ `.ds-shot-body` ＞ 清洗后的 `<pre>`；
 - ⚠️ **`.ds-shot-card` 必须带 `position:relative`**（不是装饰，删了即复现）：`html2canvas@1.4.1` 分层渲染会把「未定位的 `inline-block`」元素的背景归到靠后的绘制分组，卡片底色因此排到子元素背景**之后**，把 macOS 三点整块反盖（实测红点像素 424 → 0，**与代码长短无关**，29 行同样复现）。定位后卡片归入 `positioned` 分组，恢复「先卡片底色、后子元素」的正确顺序，且不改变任何布局与画布尺寸。`audit-code-image.js` §6 已加静态防线守住这一条；
-- 把 `buildShotCss(opts, theme)` 与 `dom.outerHTML` 塞进**离屏 `iframe(srcdoc)`**（`left:-99999px`；1400×900），等 `iframe.onload`（兜底 2s 超时）后取 `doc.querySelector('.ds-shot-root')`，交 `html2canvas({ scale, backgroundColor:null, logging:false })`；
-- `backgroundColor:null` 让「透明」背景预设真正透明；`finally` 延时移除 iframe。
+- `buildShot` 返回样式和卡片节点。离屏 iframe 加载完成后直接挂载节点，避免长代码重复解析。加载超时为 2 秒。
+- `exportScale` 按画布尺寸限制倍率，`backgroundColor:null` 保留透明背景。渲染结束或失败时在 `finally` 中移除 iframe。
 
 **配色 `resolveTheme(opts)`**
 官网高亮是 Prism `token` **class**（无内联色）→ 染色规则由 `buildShotCss(opts, theme, liveColors)` 生成（`.ds-shot-root .token.<type>{color:…!important}`），**色源两路**：
@@ -564,9 +574,10 @@ sequenceDiagram
     U->>C: 调任一控件 → 改 opts
     C->>C: 30ms 防抖 refreshPreview → renderPreview + savePrefs(deepseek_code_image_prefs)
     U->>C: 点「下载 PNG」或「复制图片」
-    C->>C: cloneCodeBlockPre 克隆清洗（绝不改原 DOM）
-    C->>I: srcdoc 注入自建 CSS + 组合 DOM（背景/卡片/窗口样式/pre）
-    I->>C: iframe.onload → html2canvas(scale, backgroundColor:null)
+    C->>C: buildShot 采集高亮色、克隆清洗并组装卡片
+    C->>I: 加载空白 iframe
+    I->>C: iframe.onload
+    C->>I: 挂载自建 CSS 和卡片，调用 html2canvas
     C->>U: canvasToBlob → downloadBlob(makeFilename) / copyBlob
     C->>C: closeDialog
 ```
