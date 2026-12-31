@@ -504,15 +504,15 @@
         const sections = [
             { key: 'fold', icon: 'code-tags', label: '代码块', sub: '折叠 · 外观 · 导出', build: () => [
                 createNumberSetting('超过多少行自动折叠', '代码超过这个行数就自动收起；填 0 表示不自动折叠', '行', foldThreshold, value => {
-                    saveSetting(STORAGE_FOLD_THRESHOLD, value);
+                    if (!saveSetting(STORAGE_FOLD_THRESHOLD, value)) return;
                     showToast(value === 0 ? '已关闭自动折叠' : `超过 ${value} 行会自动折叠`);
                 }),
                 createNumberSetting('折叠后显示几行', '折叠后保留几行内容；填 0 表示完全隐藏', '行', previewLines, value => {
-                    saveSetting(STORAGE_PREVIEW_LINES, value);
+                    if (!saveSetting(STORAGE_PREVIEW_LINES, value)) return;
                     showToast(value === 0 ? '折叠内容已完全隐藏' : `折叠后保留 ${value} 行`);
                 }),
                 createToggleSetting('加深代码块背景', '浅色主题下把代码块底色加深一点，和页面区分更明显（深色主题不受影响）', codeBgEnhance, checked => {
-                    saveSetting(STORAGE_CODE_BG, checked);
+                    if (!saveSetting(STORAGE_CODE_BG, checked)) return;
                     showToast(`代码块背景加深已${checked ? '开启' : '关闭'}`);
                 }),
                 createSelectSetting('加深强度', '选择底色加深的程度（只影响浅色主题）', [
@@ -520,42 +520,42 @@
                     { value: 'medium', label: '中等（#EEF1F5）' },
                     { value: 'strong', label: '明显（#E9EDF2）' },
                 ], codeBgLevel, value => {
-                    saveSetting(STORAGE_CODE_BG_LEVEL, value);
+                    if (!saveSetting(STORAGE_CODE_BG_LEVEL, value)) return;
                     showToast('代码块背景强度已更新');
                 }, () => !codeBgEnhance),
                 createToggleSetting('代码块导出为图片按钮', '在代码块右上角显示「导出」按钮，可以把代码另存为图片，或直接复制图片', codeExportEnabled, checked => {
-                    saveSetting(STORAGE_CODE_EXPORT_ENABLED, checked);
+                    if (!saveSetting(STORAGE_CODE_EXPORT_ENABLED, checked)) return;
                     showToast(`代码块导出按钮已${checked ? '开启' : '关闭'}`);
                 }),
             ] },
             { key: 'table', icon: 'table-large', label: '表格优化导出', sub: '宽度修复 · 主题配色 · PNG / CSV / Markdown 导出', build: () => [
                 createToggleSetting('表格导出按钮', '鼠标移到表格上时，显示导出按钮', tableButtonsEnabled, checked => {
-                    saveSetting(STORAGE_TABLE_BUTTONS_ENABLED, checked);
+                    if (!saveSetting(STORAGE_TABLE_BUTTONS_ENABLED, checked)) return;
                     showToast(`表格导出按钮已${checked ? '开启' : '关闭'}`);
                 }),
                 createToggleSetting('持续显示导出按钮', '不移动鼠标也一直显示按钮（需要先开启上一项）', tableButtonsAlways, checked => {
-                    saveSetting(STORAGE_TABLE_BUTTONS_ALWAYS, checked);
+                    if (!saveSetting(STORAGE_TABLE_BUTTONS_ALWAYS, checked)) return;
                     showToast(`导出按钮已改为${checked ? '常显' : '悬停显示'}`);
                 }, () => !tableButtonsEnabled),
                 createSelectSetting('表格主题适配', '自动：浅色和深色主题都能用 · 双模式：分别针对浅色/深色优化', [
                     { value: 'auto', label: '自动适应' },
                     { value: 'dual', label: '双模式（浅色 / 深色）' },
                 ], tableThemeMode, value => {
-                    saveSetting(STORAGE_TABLE_THEME_MODE, value);
+                    if (!saveSetting(STORAGE_TABLE_THEME_MODE, value)) return;
                     showToast(`表格主题已切换为${value === 'auto' ? '自动适应' : '双模式'}`);
                 }),
                 createSelectSetting('表头对齐', '跟随内容：保留表格原来的对齐方式 · 水平居中：所有表头文字居中', [
                     { value: 'auto', label: '跟随内容对齐' },
                     { value: 'center', label: '水平居中' },
                 ], tableHeadAlign, value => {
-                    saveSetting(STORAGE_TABLE_HEAD_ALIGN, value);
+                    if (!saveSetting(STORAGE_TABLE_HEAD_ALIGN, value)) return;
                     showToast(value === 'center' ? '表头已居中' : '表头跟随内容对齐');
                 }),
                 createSelectSetting('列宽方式', '智能：按内容多少分配宽度 · 均分：每列一样宽，看起来更整齐', [
                     { value: 'smart', label: '智能（推荐）' },
                     { value: 'equal', label: '均分列宽' },
                 ], tableWidthAlgo, value => {
-                    saveSetting(STORAGE_TABLE_WIDTH_ALGO, value);
+                    if (!saveSetting(STORAGE_TABLE_WIDTH_ALGO, value)) return;
                     showToast(value === 'smart'
                         ? '列宽已改为智能分配（「表格宽度 / 列过多时」重新生效）'
                         : '列宽已改为均分（「表格宽度 / 列过多时」暂不生效）');
@@ -564,31 +564,31 @@
                     { value: 'fill', label: '铺满整行' },
                     { value: 'compact', label: '内容紧凑' },
                 ], tableFill, value => {
-                    saveSetting(STORAGE_TABLE_FILL, value);
+                    if (!saveSetting(STORAGE_TABLE_FILL, value)) return;
                     showToast(value === 'compact' ? '表格将随内容收窄' : '表格将铺满整行');
                 }, () => tableWidthAlgo !== 'smart'),
                 createSelectSetting('列过多时', '滚动：列太多时左右滑动查看 · 压缩：把列继续压窄，不出现滚动条', [
                     { value: 'scroll', label: '横向滚动' },
                     { value: 'squeeze', label: '压缩进容器' },
                 ], tableOverflow, value => {
-                    saveSetting(STORAGE_TABLE_OVERFLOW, value);
+                    if (!saveSetting(STORAGE_TABLE_OVERFLOW, value)) return;
                     showToast(value === 'scroll' ? '列过多时将横向滚动' : '列过多时将压缩进容器');
                 }, () => tableWidthAlgo !== 'smart'),
                 createToggleSetting('导出保留引用角标', 'Markdown 和 CSV 保留角标与链接；PNG 始终隐藏角标', tableKeepCitations, checked => {
                     saveSetting(STORAGE_TABLE_KEEP_CITATIONS, checked);
                 }),
                 createToggleSetting('导出图片圆角', '导出的图片四角是圆角；关闭后为直角（只影响 PNG 图片）', tableExportRounded, checked => {
-                    saveSetting(STORAGE_TABLE_EXPORT_ROUNDED, checked);
+                    if (!saveSetting(STORAGE_TABLE_EXPORT_ROUNDED, checked)) return;
                     showToast(`导出图片圆角已${checked ? '开启' : '关闭'}`);
                 }),
             ] },
             { key: 'mdexport', icon: 'language-markdown', label: '对话导出', sub: '勾选内容 → 选格式（Markdown / JSON）→ 导出 .md / .json', build: () => [
                 createToggleSetting('启用对话导出', '开启后可以勾选消息导出；关闭后相关入口都会隐藏', mdExportEnabled, checked => {
-                    saveSetting(STORAGE_MD_EXPORT_ENABLED, checked);
+                    if (!saveSetting(STORAGE_MD_EXPORT_ENABLED, checked)) return;
                     showToast(`对话导出已${checked ? '开启' : '关闭'}`);
                 }),
                 createToggleSetting('文件名附加日期', '在文件名后加上导出时间，避免多次导出重名', mdExportAppendDate, checked => {
-                    saveSetting(STORAGE_MD_EXPORT_APPEND_DATE, checked);
+                    if (!saveSetting(STORAGE_MD_EXPORT_APPEND_DATE, checked)) return;
                     showToast(checked ? '文件名将附加日期' : '文件名不带日期');
                 }, () => !mdExportEnabled),
                 createExportAction('选择内容并导出', '进入勾选模式：手动勾选想导出的消息，点「导出选中 (n)」后在弹窗里选择导出格式（Markdown / JSON），Markdown 再选内容模板', '开始选择', () => {
@@ -618,12 +618,12 @@
                     saveSetting(STORAGE_THINK_PREVIEW_HEIGHT, value);
                 }, { min: 80, max: 500, disabled: () => thinkDisplayMode !== 'preview' }),
                 createToggleSetting('自动折叠思考区域', 'AI 思考时自动收起「思考过程」；点标题可以展开，展开后本次不会自动收起', autoCollapseThinking, checked => {
-                    saveSetting(STORAGE_AUTO_COLLAPSE_THINKING, checked);
+                    if (!saveSetting(STORAGE_AUTO_COLLAPSE_THINKING, checked)) return;
                     showToast(`自动折叠思考区域已${checked ? '开启' : '关闭'}${checked ? '' : '；已折叠的区域需手动展开'}`);
                 }, () => thinkDisplayMode !== 'legacy'),
                 createSettingNote('向上滚动时内容可能轻微跳动：这是 DeepSeek 页面加载更早消息时的正常现象，和本功能无关，目前无法消除。'),
                 createToggleSetting('点击标题折叠', '开启后模拟点击标题来折叠，和官网交互一致；关闭后直接隐藏正文，点标题仍然可以展开', simulateClickThinking, checked => {
-                    saveSetting(STORAGE_SIMULATE_CLICK_THINKING, checked);
+                    if (!saveSetting(STORAGE_SIMULATE_CLICK_THINKING, checked)) return;
                     showToast(`模拟点击折叠已${checked ? '开启' : '关闭'}`);
                 }, () => thinkDisplayMode !== 'legacy' || !autoCollapseThinking),
             ] },
@@ -634,7 +634,7 @@
                         renderWideWidth(wideScreenWidth);
                         return;
                     }
-                    saveSetting(STORAGE_WIDE_SCREEN, checked);
+                    if (!saveSetting(STORAGE_WIDE_SCREEN, checked)) return;
                     showToast(`宽屏模式已${checked ? '开启' : '关闭'}`);
                 }),
                 createRangeSetting('宽屏宽度', '也可拖动聊天区两侧的短线；调至 840px 仍保持宽屏，双击短线关闭宽屏。实际宽度受窗口限制', {
@@ -643,7 +643,7 @@
                 }, wideScreenWidth, value => {
                     previewWideWidth(value, false);
                 }, value => {
-                    commitWideWidth(value);
+                    if (!commitWideWidth(value)) return;
                     overlay.querySelector('[data-page="wide"] input[type="checkbox"]').checked = wideScreen;
                     showToast(`宽屏宽度：${value}px`);
                 }, () => !wideScreen),
@@ -655,18 +655,18 @@
                     }, () => typeof GM_notification !== 'function'),
                 ]),
                 createToggleSetting('Ctrl+Enter 发送', '开启后 Ctrl+Enter 发送、Enter 换行；关闭后恢复官网默认（Enter 发送）', ctrlEnterEnabled, checked => {
-                    saveSetting(STORAGE_CTRL_ENTER, checked);
+                    if (!saveSetting(STORAGE_CTRL_ENTER, checked)) return;
                     if (!checked) showToast('已恢复 Enter 发送，Shift+Enter 换行');
                     else showToast('已开启 Ctrl+Enter 发送，Enter 换行');
                 }),
             ] },
             { key: 'folder', icon: 'folder-outline', label: '对话文件夹', sub: '左侧历史栏分组管理（可选模块）', build: () => [
                 createToggleSetting('启用文件夹分组', '在左侧对话历史里增加文件夹分组，可以通过会话旁的 ⋯ 菜单移动；关闭后会隐藏分组和标签，重新开启时恢复', folderManagerEnabled, checked => {
-                    saveSetting(STORAGE_FOLDER_MANAGER, checked);
+                    if (!saveSetting(STORAGE_FOLDER_MANAGER, checked)) return;
                     showToast(checked ? '对话文件夹管理已开启' : '对话文件夹管理已关闭');
                 }),
                 createToggleSetting('置顶分组可折叠', '点击「置顶」分组标题可以收起或展开该组（需要先开启文件夹分组）', pinGroupCollapsible, checked => {
-                    saveSetting(STORAGE_PIN_COLLAPSIBLE, checked);
+                    if (!saveSetting(STORAGE_PIN_COLLAPSIBLE, checked)) return;
                     showToast(checked ? '置顶分组折叠已开启' : '置顶分组折叠已关闭');
                 }, () => !folderManagerEnabled),
             ] },
@@ -774,7 +774,7 @@
         footer.querySelector('#ds-panel-close-btn').addEventListener('click', closeOverlay);
         footer.querySelector('#ds-panel-reset').addEventListener('click', () => {
             if (confirm('确定恢复所有设置为默认值？\n\n文件夹分组数据会保留；对话导出的记忆和代码块导出图片的样式会清除。')) {
-                resetSettings();
+                if (!resetSettings()) return;
                 showToast('已恢复默认设置');
                 // 让提示先显示，再重建同一分区。
                 closeOverlay();
@@ -1212,9 +1212,14 @@
         const entries = [];
         if (wideScreenWidth !== value) entries.push([STORAGE_WIDE_WIDTH, value]);
         if (wideScreen !== enabled) entries.push([STORAGE_WIDE_SCREEN, enabled]);
-        if (!entries.length) return finishWidePreview();
+        if (!entries.length) {
+            finishWidePreview();
+            return true;
+        }
         document.documentElement.classList.remove('ds-wide-preview');
-        saveSettings(entries);
+        if (saveSettings(entries)) return true;
+        finishWidePreview();
+        return false;
     }
 
     runtime.register({
@@ -8661,20 +8666,30 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         for (const [key, value] of entries) {
             const def = settings.get(key);
             const normalized = normalizeSetting(def, value);
-            GM_setValue(key, normalized);
+            try {
+                GM_setValue(key, normalized);
+            } catch {
+                // 用户脚本管理器可能同步抛错。已保存的项仍需生效，面板按实际状态重建。
+                if (changed.size) dispatchSettings(changed);
+                runtime.dispatch('onExternalSettingsChange', new Set([...changed, key]));
+                document.dispatchEvent(new CustomEvent('ds-storage-error'));
+                return false;
+            }
             def.assign(normalized);
             changed.add(key);
         }
         if (changed.size) dispatchSettings(changed);
+        return true;
     }
 
     function saveSetting(key, value) {
-        saveSettings([[key, value]]);
+        return saveSettings([[key, value]]);
     }
 
     function resetSettings() {
-        saveSettings(Array.from(settings, ([key, def]) => [key, def.fallback]));
+        if (!saveSettings(Array.from(settings, ([key, def]) => [key, def.fallback]))) return false;
         runtime.dispatch('onSettingsReset');
+        return true;
     }
 
     // ==================== 扩展环境：跨标签设置同步 ====================

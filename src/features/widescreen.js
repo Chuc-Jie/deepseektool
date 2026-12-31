@@ -47,9 +47,14 @@
         const entries = [];
         if (wideScreenWidth !== value) entries.push([STORAGE_WIDE_WIDTH, value]);
         if (wideScreen !== enabled) entries.push([STORAGE_WIDE_SCREEN, enabled]);
-        if (!entries.length) return finishWidePreview();
+        if (!entries.length) {
+            finishWidePreview();
+            return true;
+        }
         document.documentElement.classList.remove('ds-wide-preview');
-        saveSettings(entries);
+        if (saveSettings(entries)) return true;
+        finishWidePreview();
+        return false;
     }
 
     runtime.register({

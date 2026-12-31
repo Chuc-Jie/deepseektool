@@ -43,6 +43,21 @@ try {
     assert.equal(saved.get('deepseek_wide_screen_width'), 1000);
     assert.equal(saved.get('deepseek_folder_manager_enabled'), false);
     assert.equal(saved.get('deepseek_folder_manager_data_v2'), '{"folders":[],"links":{}}');
+    menus.get('设置')();
+    toggle().click();
+    const write = w.GM_setValue;
+    w.GM_setValue = (key, value) => {
+        if (key === 'deepseek_wide_screen_width') throw Error('storage full');
+        write(key, value);
+    };
+    let failures = 0;
+    d.addEventListener('ds-storage-error', () => failures++);
+    d.querySelector('#ds-panel-reset').click();
+    assert.equal(saved.get('deepseek_wide_screen'), false);
+    assert.equal(wide(), false);
+    assert.equal(failures, 1);
+    assert.deepEqual(errors, []);
+    assert.equal(toggle().checked, false);
     console.log('设置面板、跨页同步与恢复默认通过');
 } finally {
     w.close();

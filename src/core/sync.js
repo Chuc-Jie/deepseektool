@@ -8,20 +8,30 @@
         for (const [key, value] of entries) {
             const def = settings.get(key);
             const normalized = normalizeSetting(def, value);
-            GM_setValue(key, normalized);
+            try {
+                GM_setValue(key, normalized);
+            } catch {
+                // 用户脚本管理器可能同步抛错。已保存的项仍需生效，面板按实际状态重建。
+                if (changed.size) dispatchSettings(changed);
+                runtime.dispatch('onExternalSettingsChange', new Set([...changed, key]));
+                document.dispatchEvent(new CustomEvent('ds-storage-error'));
+                return false;
+            }
             def.assign(normalized);
             changed.add(key);
         }
         if (changed.size) dispatchSettings(changed);
+        return true;
     }
 
     function saveSetting(key, value) {
-        saveSettings([[key, value]]);
+        return saveSettings([[key, value]]);
     }
 
     function resetSettings() {
-        saveSettings(Array.from(settings, ([key, def]) => [key, def.fallback]));
+        if (!saveSettings(Array.from(settings, ([key, def]) => [key, def.fallback]))) return false;
         runtime.dispatch('onSettingsReset');
+        return true;
     }
 
     // ==================== 扩展环境：跨标签设置同步 ====================
