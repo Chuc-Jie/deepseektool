@@ -1,13 +1,15 @@
-# Chrome MV3 扩展（M1 骨架）
+# Chrome MV3 扩展
 
-这是 `deepseektool.user.js` 的 Chrome 扩展发行壳。**业务源码仍然只有仓库根目录的
-`deepseektool.user.js`**，扩展通过构建脚本把同一份源码打包进来，不维护第二份实现。
+业务源码位于 `src/`，扩展与用户脚本使用同一份源码快照。
+根目录 `deepseektool.user.js` 是随仓库提交的发布产物，不直接编辑。
 
 ## 构建
 
 ```bash
 npm install          # 首次
-npm run build        # 产出 dist/
+npm run build        # 同步生成根目录用户脚本与 dist/
+npm run build:user   # 仅生成用户脚本
+npm run check:user   # 比较源码与发布脚本，不写入
 npm run watch        # 监听源码，自动重建
 npm run build:min    # 压缩版
 ```
@@ -45,6 +47,10 @@ dist/                  构建产物（gitignore），加载扩展时选它
 
 ## 关键设计
 
+- **设置界面**：`openControlPanel` 内的 `sections` 统一注册导航、说明和控件。设置面板跟随页面的 `body.dark`，不依赖导出弹窗。
+- **工具栏菜单**：`popup.js` 分为标签页服务、视图及操作调度；菜单根据系统配色切换。
+- **共享主题**：仅在 `src/ui/theme.css` 的 `@theme-start` / `@theme-end` 间维护浅、深两组 `--dst-*` 变量。构建自动生成 `dist/theme.css`；运行 `npm run build` 后可用 `node tests/panel-theme.mjs` 验证。
+
 - **单一源码**：扩展与 userscript 共用 `deepseektool.user.js`，通过兼容层与少量运行时分支适配，不维护第二份业务实现。
 - **GM_* 兼容层**：通过 esbuild `inject` 把 `GM_getValue` / `GM_setValue` /
   `GM_addStyle` / `GM_registerMenuCommand` 绑定到 `src/gm-shim.js`。
@@ -73,7 +79,7 @@ dist/                  构建产物（gitignore），加载扩展时选它
 - `node --check dist/content.js` 语法通过
 - manifest 引用完整性检查通过
 - jsdom 冒烟：样式注入、`html` 类名初始化、`window.html2canvas` 挂载均正常
-- 主脚本 `deepseektool.user.js` 相对 `master` 零 diff
+- `npm run check:user` 确认主脚本与模块源码同步
 
 尚待实机验证（需要真实 Chrome + DeepSeek 页面）：
 

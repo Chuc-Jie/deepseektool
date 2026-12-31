@@ -23,7 +23,6 @@ import { runUserScript } from '../../deepseektool.user.js';
     console.error('[DS Toolbox] 存储预加载异常:', err);
   }
 
-  document.documentElement.dataset.dsExtension = '1';
   window.html2canvas = html2canvas;
   if (!storageReady) {
     console.warn('[DS Toolbox] 存储不可用，本次设置只在当前页面内存生效');
@@ -31,6 +30,7 @@ import { runUserScript } from '../../deepseektool.user.js';
 
   try {
     runUserScript();
+    if (!storageReady) document.dispatchEvent(new CustomEvent('ds-storage-error'));
   } catch (err) {
     console.error('[DS Toolbox] 扩展初始化失败:', err);
   }

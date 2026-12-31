@@ -1,42 +1,20 @@
 # 验证台
 
-项目自带的行为测试与静态审计位于 `.workbuddy/research/`。该目录被 `.gitignore` 排除，属于本机工作区；本目录只记录运行方式，便于后续迁移到版本控制。
+在仓库根目录使用 Node.js 24 和 `npm ci`，测试依赖由锁文件确定，无需设置 `NODE_PATH`。
 
-## 运行
+| 命令 | 覆盖范围 |
+| --- | --- |
+| `npm test` | 单元与 DOM 回归，不重建产物；源码变更后先执行 `npm run build` |
+| `npm run test:unit` | 单文件一致性、生命周期、存储失败与乱序回执、菜单重试、双端冲突识别 |
+| `npm run test:dom` | 代码折叠、表格增量与资源释放、图片任务隔离及导出边界 |
+| `npm run test:perf` | 300 条消息、1000 会话、无效归档和批量刷新；耗时仅供本机对比 |
+| `npm run test:browser` | 使用已有构建产物，在临时 Chromium 配置中验证 MV3 与油猴脚本 |
+| `npm run verify` | 构建后依次运行上述测试和菜单、面板及导出主题检查 |
 
-1. 准备 jsdom。本机装在用户级 `%USERPROFILE%\.workbuddy\binaries\node\workspace\node_modules`；`run-all-verify.js` 会自动探测该路径。其他环境安装 jsdom 后设置 `NODE_PATH` 指向其 `node_modules`。**直接单跑某个 jsdom 测试时务必显式设置 `NODE_PATH`**，否则会报 `Cannot find module 'jsdom'`（v5.7.2 修正文档路径）。
-2. 在仓库根运行：
+浏览器测试需用 `CHROME_PATH` 指定支持加载未打包扩展的 Chromium 可执行文件；不使用个人配置，测试页请求由本地夹具拦截。若未设置该变量，playwright-core 会查找对应版本的本地浏览器。
 
-   ```bash
-   node .workbuddy/research/run-all-verify.js
-   ```
+浏览器覆盖：40 张表局部更新、首屏重排、快捷键、流式折叠、宽屏两侧热区、840px 保持开启、双击关闭、Esc 回退、长表按钮跟随与输入区避让。
 
-脚本已改为基于 `__dirname` 的相对路径，不再依赖本机绝对目录。可用以下环境变量覆盖：
+## 本地补充审计
 
-- `DSTOOL_SRC=<path>`：指定待测 `deepseektool.user.js`
-- `GIT=<path>`：指定 `git` 可执行文件（反向对照使用）
-- `NODE_PATH=<path>`：指定 jsdom 所在 `node_modules`
-
-## 当前覆盖
-
-`run-all-verify.js` 的 13 项脚本 + 版本核对：
-
-1. 语法校验
-2. 方案一致性审计
-3. 代码导图专项审计
-4. CSS 作用域 / 自包含
-5. 代码导图 jsdom（含反向对照）
-6. 按钮次序 jsdom（含反向对照）
-7. 既有静态审计
-8. 红线禁用词扫描
-9. 对话导出回归
-10. 表格列宽分配（性质断言 + 反向对照）
-11. 设置面板依赖 / reset 覆盖面
-12. 面板↔弹窗令牌同值
-13. 表格宽度失效链路（宽屏 / resize / ResizeObserver → 重算 + 按钮定位 + 引用计数；13 条断言 + 反向对照）
-14. 6 处版本号一致性（含 `extension/manifest.json`）
-
-## 已知限制
-
-- `.workbuddy/research/` 仍未纳入 git；外部贡献者 / CI 需要先把核心脚本迁入版本控制（或调整 `.gitignore`）。这一步涉及是否公开内部验证脚本的决策。
-- 部分脚本依赖本机 jsdom；未安装时 jsdom 相关项会失败。
+已有 `.workbuddy/research/` 的开发环境可在构建后运行 `node .workbuddy/research/run-all-verify.js`。该目录不受版本控制，正式测试不依赖它。

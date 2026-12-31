@@ -15,10 +15,7 @@ const check = (cond, msg, extra) => {
 
 // ---------- 静态守卫：确认修复点没有被后续重构悄悄删掉 ----------
 console.log('\n【静态守卫】');
-check(/function getTableContentSignature/.test(src), '流式文本签名存在');
 check(/characterData:\s*true/.test(src), 'MutationObserver 监听 characterData');
-check(/node\.nodeType === Node\.TEXT_NODE[\s\S]{0,160}closest\('\.ds-markdown table'\)/.test(src), '表格内新增文本节点也触发重测');
-check(/m\.target[\s\S]{0,220}closest\('\.ds-markdown table'\)/.test(src), '表格内删除节点也触发重测');
 check(/for \(const row of table\.rows\)[\s\S]{0,240}if \(n > cols\) cols = n/.test(src), '列数按所有行最大列数归一化');
 check(/data-internal-buttons-added'\) === 'true'/.test(src), '表格按钮热更新判重');
 check(/function getTableCellFixed/.test(src), '动态单元格固定开销');
@@ -78,11 +75,32 @@ if (!measureSrc || !scaleSrc) {
     process.exit(1);
 }
 
-const measureColumnNaturals = new Function(
-    'document', 'Node', 'getComputedStyle', 'getMeasureCtx', 'TABLE_CELL_FIXED',
-    'return (' + measureSrc + ')'
-)(document, Node, getComputedStyle, getMeasureCtx, 34);
+// 在同一作用域使用源码常量与规划器，只替换画布和 DOM 环境。
+const layout = src.slice(src.indexOf('const TABLE_CELL_FIXED ='), src.indexOf('function getTableAvailableWidth('));
+const { measureColumnNaturals, plan } = new Function(
+    'document', 'Node', 'getComputedStyle', 'mockCtx',
+    layout + '; getMeasureCtx = mockCtx; return { measureColumnNaturals, plan: planColumnWidths };'
+)(document, Node, getComputedStyle, getMeasureCtx);
 const scaleCloneColumns = new Function('return (' + scaleSrc + ')')();
+
+function distribute(rows, budget = 804, fill = true) {
+    const t = document.createElement('table');
+    rows.forEach((row, i) => {
+        const tr = t.insertRow();
+        row.forEach(n => tr.appendChild(document.createElement(i ? 'td' : 'th')).textContent = '字'.repeat(n));
+    });
+    const body = [];
+    const natural = measureColumnNaturals(t, rows[0].length, body);
+    return plan(natural, natural.length, budget, { fill, body }).widths;
+}
+const mixed = [[2, 2], [1, 18], [2, 15]];
+const [serial, description] = distribute(mixed);
+check(serial < 80 && description > 720 && Math.abs(serial + description - 804) < 0.01, '铺满：序号保持紧凑，描述获得富余');
+check(distribute(mixed, 804, false)[1] < 182, '紧凑：不分配额外留白');
+check(Math.abs(distribute(mixed, 160)[1] - 138.5) < 0.01, '空间不足仍按水位分配');
+check(distribute([[2, 22, 3], [2, 2, 15], [2, 2, 16]])[1] < 255, '长表头只保留自然宽度和少量留白');
+check(distribute([[2, 2], [2, 2], [2, 2]])[0] === 402, '全短列仍均匀铺满');
+check(distribute([[2, 2], [18, 16], [1, 16], [1, 16]])[0] < 215, '孤立长值不额外拉宽整列');
 
 // ---------- <br> 取最长行 ----------
 console.log('\n【<br> 与块级元素】');

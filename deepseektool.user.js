@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         DeepSeek 功能增强工具箱
 // @namespace    https://github.com/Chuc-Jie/deepseektool
-// @version      5.9.0
-// @description  为 DeepSeek 对话页提供统一控制面板：代码块折叠与外观、代码块导出为图片（8 项样式可调）、表格列宽自适应与 PNG/CSV/Markdown 导出（列宽方式 / 表格宽度 / 溢出策略 / 表头对齐可调）、对话导出为 Markdown / JSON（勾选 + 9 套模板）、AI 思考过程自动折叠、对话文件夹分组、宽屏模式（宽度滑轨可调）与 Ctrl+Enter 发送。设置即时生效、无需刷新。
+// @version      5.10.0
+// @description  为 DeepSeek 对话页提供统一控制面板：代码块折叠与外观、代码块导出为图片（8 项样式可调）、表格列宽自适应、长表表头跟随与 PNG/CSV/Markdown 导出（列宽方式 / 表格宽度 / 溢出策略 / 表头对齐可调）、对话导出为 Markdown / JSON（勾选 + 9 套模板）、AI 思考过程自动折叠、对话文件夹分组、宽屏模式（滑轨或聊天区两侧拖动调宽）与 Ctrl+Enter 发送。设置即时生效、无需刷新。
 // @tag          工具
 // @tag          优化
 // @tag          DeepSeek
@@ -109,62 +109,98 @@
         return Math.min(WIDE_WIDTH_MAX, WIDE_WIDTH_MIN + steps * WIDE_WIDTH_STEP);
     }
 
-    // 从存储读取全部设置。启动时调用一次；扩展环境下其他标签页改设置时再次调用。
-    function loadSettings() {
-        foldThreshold = GM_getValue(STORAGE_FOLD_THRESHOLD, 20);
-        previewLines = GM_getValue(STORAGE_PREVIEW_LINES, 0);
-        enablePreviewLines = previewLines > 0;
-        tableButtonsEnabled = GM_getValue(STORAGE_TABLE_BUTTONS_ENABLED, true);
-        tableButtonsAlways = GM_getValue(STORAGE_TABLE_BUTTONS_ALWAYS, false);
-        autoCollapseThinking = GM_getValue(STORAGE_AUTO_COLLAPSE_THINKING, true);
-        simulateClickThinking = GM_getValue(STORAGE_SIMULATE_CLICK_THINKING, true);
-        tableThemeMode = normalizeEnum(STORAGE_TABLE_THEME_MODE, GM_getValue(STORAGE_TABLE_THEME_MODE, 'auto'), ['auto', 'dual'], 'auto');
-        tableHeadAlign = normalizeEnum(STORAGE_TABLE_HEAD_ALIGN, GM_getValue(STORAGE_TABLE_HEAD_ALIGN, 'auto'), ['auto', 'center'], 'auto');
+    // 启动读取全部；跨页同步只读取变化键。迁移与校验沿用同一入口。
+    const settingReaders = new Map([
+        [STORAGE_FOLD_THRESHOLD, key => { foldThreshold = GM_getValue(key, 20); }],
+        [STORAGE_PREVIEW_LINES, () => {
+            previewLines = GM_getValue(STORAGE_PREVIEW_LINES, 0);
+            enablePreviewLines = previewLines > 0;
+        }],
+        [STORAGE_TABLE_BUTTONS_ENABLED, key => { tableButtonsEnabled = GM_getValue(key, true); }],
+        [STORAGE_TABLE_BUTTONS_ALWAYS, key => { tableButtonsAlways = GM_getValue(key, false); }],
+        [STORAGE_AUTO_COLLAPSE_THINKING, key => { autoCollapseThinking = GM_getValue(key, true); }],
+        [STORAGE_SIMULATE_CLICK_THINKING, key => { simulateClickThinking = GM_getValue(key, true); }],
+        [STORAGE_TABLE_THEME_MODE, key => { tableThemeMode = normalizeEnum(key, GM_getValue(key, 'auto'), ['auto', 'dual'], 'auto'); }],
+        [STORAGE_TABLE_HEAD_ALIGN, key => { tableHeadAlign = normalizeEnum(key, GM_getValue(key, 'auto'), ['auto', 'center'], 'auto'); }],
+        [STORAGE_TABLE_WIDTH_ALGO, () => {
+            tableWidthAlgo = GM_getValue(STORAGE_TABLE_WIDTH_ALGO, null);
+            if (tableWidthAlgo !== 'smart' && tableWidthAlgo !== 'equal') {
+                tableWidthAlgo = GM_getValue(LEGACY_TABLE_WIDTH_MODE, null) === 'equal' ? 'equal' : 'smart';
+                GM_setValue(STORAGE_TABLE_WIDTH_ALGO, tableWidthAlgo);
+            }
+        }],
+        [STORAGE_TABLE_FILL, key => { tableFill = normalizeEnum(key, GM_getValue(key, 'fill'), ['fill', 'compact'], 'fill'); }],
+        [STORAGE_TABLE_OVERFLOW, key => { tableOverflow = normalizeEnum(key, GM_getValue(key, 'scroll'), ['scroll', 'squeeze'], 'scroll'); }],
+        [STORAGE_WIDE_SCREEN, key => { wideScreen = GM_getValue(key, false); }],
+        [STORAGE_WIDE_WIDTH, () => {
+            const savedWideWidth = GM_getValue(STORAGE_WIDE_WIDTH, null);
+            if (typeof savedWideWidth === 'number' && isFinite(savedWideWidth)) {
+                wideScreenWidth = normalizeWideWidth(savedWideWidth);
+                if (wideScreenWidth !== savedWideWidth) GM_setValue(STORAGE_WIDE_WIDTH, wideScreenWidth);
+            } else {
+                wideScreenWidth = normalizeWideWidth(LEGACY_WIDE_LEVEL_PX[GM_getValue(STORAGE_WIDE_LEVEL, '')] || WIDE_WIDTH_DEFAULT);
+                GM_setValue(STORAGE_WIDE_WIDTH, wideScreenWidth);
+            }
+        }],
+        [STORAGE_FOLDER_MANAGER, key => { folderManagerEnabled = GM_getValue(key, false); }],
+        [STORAGE_CTRL_ENTER, key => { ctrlEnterEnabled = GM_getValue(key, false); }],
+        [STORAGE_PIN_COLLAPSIBLE, key => { pinGroupCollapsible = GM_getValue(key, false); }],
+        [STORAGE_CODE_BG, key => { codeBgEnhance = GM_getValue(key, true); }],
+        [STORAGE_CODE_BG_LEVEL, key => { codeBgLevel = normalizeEnum(key, GM_getValue(key, 'light'), ['light', 'medium', 'strong'], 'light'); }],
+        [STORAGE_TABLE_EXPORT_ROUNDED, key => { tableExportRounded = GM_getValue(key, true); }],
+        [STORAGE_MD_EXPORT_ENABLED, key => { mdExportEnabled = GM_getValue(key, true); }],
+        [STORAGE_MD_EXPORT_APPEND_DATE, key => { mdExportAppendDate = GM_getValue(key, true); }],
+        [STORAGE_CODE_EXPORT_ENABLED, key => { codeExportEnabled = GM_getValue(key, true); }],
+        [STORAGE_CODE_IMAGE_PREFS, key => { codeImagePrefs = GM_getValue(key, null); }],
+    ]);
 
-        // 列宽算法旧键迁移：迁移后立即写新键，此后代码不再读旧键。
-        tableWidthAlgo = GM_getValue(STORAGE_TABLE_WIDTH_ALGO, null);
-        if (tableWidthAlgo !== 'smart' && tableWidthAlgo !== 'equal') {
-            tableWidthAlgo = GM_getValue(LEGACY_TABLE_WIDTH_MODE, null) === 'equal' ? 'equal' : 'smart';
-            GM_setValue(STORAGE_TABLE_WIDTH_ALGO, tableWidthAlgo);
-        }
-
-        tableFill = normalizeEnum(STORAGE_TABLE_FILL, GM_getValue(STORAGE_TABLE_FILL, 'fill'), ['fill', 'compact'], 'fill');
-        tableOverflow = normalizeEnum(STORAGE_TABLE_OVERFLOW, GM_getValue(STORAGE_TABLE_OVERFLOW, 'scroll'), ['scroll', 'squeeze'], 'scroll');
-        wideScreen = GM_getValue(STORAGE_WIDE_SCREEN, false);
-        // 宽屏宽度：新键是连续 px 值。旧版存的是三档枚举（deepseek_wide_screen_level），
-        // 迁移一次后即写新键，此后代码不再读旧键。
-        const savedWideWidth = GM_getValue(STORAGE_WIDE_WIDTH, null);
-        if (typeof savedWideWidth === 'number' && isFinite(savedWideWidth)) {
-            wideScreenWidth = normalizeWideWidth(savedWideWidth);
-            if (wideScreenWidth !== savedWideWidth) GM_setValue(STORAGE_WIDE_WIDTH, wideScreenWidth);
-        } else {
-            wideScreenWidth = normalizeWideWidth(LEGACY_WIDE_LEVEL_PX[GM_getValue(STORAGE_WIDE_LEVEL, '')] || WIDE_WIDTH_DEFAULT);
-            GM_setValue(STORAGE_WIDE_WIDTH, wideScreenWidth);
-        }
-        folderManagerEnabled = GM_getValue(STORAGE_FOLDER_MANAGER, false);
-        ctrlEnterEnabled = GM_getValue(STORAGE_CTRL_ENTER, false);
-        pinGroupCollapsible = GM_getValue(STORAGE_PIN_COLLAPSIBLE, false);
-        codeBgEnhance = GM_getValue(STORAGE_CODE_BG, true);
-        codeBgLevel = normalizeEnum(STORAGE_CODE_BG_LEVEL, GM_getValue(STORAGE_CODE_BG_LEVEL, 'light'), ['light', 'medium', 'strong'], 'light');
-        tableExportRounded = GM_getValue(STORAGE_TABLE_EXPORT_ROUNDED, true);
-        mdExportEnabled = GM_getValue(STORAGE_MD_EXPORT_ENABLED, true);
-        mdExportAppendDate = GM_getValue(STORAGE_MD_EXPORT_APPEND_DATE, true);
-        codeExportEnabled = GM_getValue(STORAGE_CODE_EXPORT_ENABLED, true);
-        codeImagePrefs = GM_getValue(STORAGE_CODE_IMAGE_PREFS, null);
+    function loadSettings(keys = settingReaders.keys()) {
+        for (const key of keys) settingReaders.get(key)?.(key);
     }
 
     loadSettings();
 
-    // ==================== 运行时标记与双注入检测 ====================
-    // content-entry 在扩展环境写入 dsExtension；userscript 没有该标记。
-    // 同一标签页同时注入两套实例时，由后启动的一方提示用户保留一个。
-    const IS_EXTENSION_INSTANCE = document.documentElement.dataset.dsExtension === '1';
-    if (!IS_EXTENSION_INSTANCE && !document.documentElement.dataset.dsRuntime) {
-        document.documentElement.dataset.dsRuntime = 'userscript';
+    // 功能只声明自身需要的钩子。先注册，待所有模块就绪后再按顺序启动。
+    function createRuntime() {
+        const features = new Map();
+        let active = null;
+        function register(feature) {
+            if (active || !feature.id || features.has(feature.id)) {
+                throw new Error(`无效或重复注册：${feature.id}`);
+            }
+            features.set(feature.id, feature);
+        }
+        function call(feature, hook, arg) {
+            try { feature[hook]?.(arg); }
+            catch (error) { console.error(`[DS Toolbox] ${feature.id}.${hook}`, error); }
+        }
+        function dispatch(hook, arg) {
+            if (!active) return;
+            for (const feature of features.values()) call(feature, hook, arg);
+        }
+        function start() {
+            if (active) return;
+            active = new AbortController();
+            dispatch('init', active.signal);
+        }
+        function stop() {
+            if (!active) return;
+            active.abort();
+            active = null;
+            for (const feature of [...features.values()].reverse()) call(feature, 'destroy');
+        }
+        return { register, start, stop, dispatch };
     }
+    const runtime = createRuntime();
+
+    // 来源由构建闭包提供，页面标记只用于检测另一个实例。
+    const IS_EXTENSION_INSTANCE = typeof DS_EXTENSION_BUILD !== 'undefined' && DS_EXTENSION_BUILD === true;
+    const runtimeFlags = document.documentElement.dataset;
     const RUNTIME_CONFLICT = IS_EXTENSION_INSTANCE
-        ? document.documentElement.dataset.dsRuntime === 'userscript'
-        : document.documentElement.dataset.dsExtension === '1';
+        ? runtimeFlags.dsRuntime === 'userscript'
+        : runtimeFlags.dsExtension === '1';
+    if (IS_EXTENSION_INSTANCE) runtimeFlags.dsExtension = '1';
+    else runtimeFlags.dsRuntime = 'userscript';
 
     const btnTextFold = '折叠';
     const btnTextUnfold = '展开';
@@ -201,172 +237,78 @@
     // 来自社区 PR（wha4up）并在 v4.7.0 复核。DeepSeek 原生为“Enter 发送、Shift+Enter 换行”；
     // 开启后：纯 Enter → stopPropagation 让官方改用“仅换行”；Ctrl/Cmd+Enter → 以不带修饰的 Enter 事件
     // 再次触发，让官方按 Enter(发送/换行)处理，从而在打字区按【Ctrl+Enter】等效发送。
-    let _supressNextEnter = false;
-    document.addEventListener('keydown', (e) => {
-        if (!ctrlEnterEnabled) return;
-        if (e.target && e.target.tagName !== 'TEXTAREA') return;
-        if (e.key !== 'Enter') return;
-        if (_supressNextEnter) { _supressNextEnter = false; return; }
-        if (e.ctrlKey || e.metaKey) {
-            // Ctrl/Cmd+Enter → 视同 Enter（发送/换行取决于表单当前语义），不携带 ctrl/meta
-            e.preventDefault();
-            e.stopPropagation();
-            _supressNextEnter = true;
-            e.target.dispatchEvent(new KeyboardEvent('keydown', {
-                key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
-                bubbles: true, cancelable: true, composed: true,
-                ctrlKey: false, metaKey: false, shiftKey: false,
-            }));
-        } else if (!e.shiftKey) {
-            // 开启模式下把“纯 Enter”改视为换行，不再发送
-            e.stopPropagation();
+    function createShortcut(target) {
+        let enabled = false;
+        function setEnabled(next) {
+            if (enabled === next) return;
+            enabled = next;
+            if (enabled) target.addEventListener('keydown', onKey, true);
+            else target.removeEventListener('keydown', onKey, true);
         }
-        // Shift+Enter 保持原生语义（换行）不做拦截
-    }, true);
-    // ==================== 页面内设置入口（右下角悬浮按钮） ====================
-    // 位置与常见悬浮设置按钮一致：right 48 / bottom 25、38×38。
-    // 宽屏时按钮落在输入区右侧留白内；窄屏（输入区接近全宽）与输入区相交时自动移到其上方，
-    // 避免盖住发送按钮。入口与油猴菜单、扩展弹窗并列，互为补充。
-    const SETTINGS_FAB_SIZE = 38;
-    const SETTINGS_FAB_RIGHT = 48;
-    const SETTINGS_FAB_BOTTOM = 25;
-    let _settingsFabRaf = 0;
-    let _settingsFabSig = '';
-
-    // 取最靠底部、面积最大的可见输入框作为定锚点（排除面板 / 弹窗内的输入控件）
-    function findComposerInput() {
-        const nodes = document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]');
-        let best = null;
-        let bestScore = -Infinity;
-        for (let i = 0; i < nodes.length; i++) {
-            const node = nodes[i];
-            if (node.closest('#ds-control-panel-overlay, #ds-settings-fab, .ds-md-modal')) continue;
-            const rect = node.getBoundingClientRect();
-            if (rect.width < 80 || rect.height < 20) continue;
-            if (rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
-            const style = window.getComputedStyle(node);
-            if (!style || style.display === 'none' || style.visibility === 'hidden') continue;
-            const score = (rect.bottom > window.innerHeight * 0.6 ? 10000 : 0)
-                + rect.bottom + Math.min(rect.width * rect.height, 100000) / 1000;
-            if (score > bestScore) { bestScore = score; best = node; }
+        let forwarded = null;
+        function onKey(e) {
+            if (e === forwarded || e.target?.tagName !== 'TEXTAREA' || e.key !== 'Enter') return;
+            if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                forwarded = new KeyboardEvent('keydown', {
+                    key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+                    bubbles: true, cancelable: true, composed: true,
+                    ctrlKey: false, metaKey: false, shiftKey: false,
+                });
+                try { e.target.dispatchEvent(forwarded); } finally { forwarded = null; }
+            } else if (!e.shiftKey) e.stopPropagation();
         }
-        return best;
+        return { setEnabled };
     }
+    const shortcut = createShortcut(document);
+    runtime.register({
+        id: 'shortcut',
+        init(signal) {
+            shortcut.setEnabled(ctrlEnterEnabled);
+            document.addEventListener('ds-shortcut-change', () => shortcut.setEnabled(ctrlEnterEnabled), { signal });
+        },
+        onSettingsChange(has) { if (has(STORAGE_CTRL_ENTER)) shortcut.setEnabled(ctrlEnterEnabled); },
+        destroy() { shortcut.setEnabled(false); },
+    });
 
-    // 从输入框向上找到含操作按钮的输入区外壳（发送 / 深度思考等按钮所在容器）
-    function findComposerContainer(input) {
-        const inputRect = input.getBoundingClientRect();
-        let el = input.parentElement;
-        for (let depth = 0; el && el !== document.body && depth < 12; depth++, el = el.parentElement) {
-            const rect = el.getBoundingClientRect();
-            if (rect.height > window.innerHeight * 0.75) break;
-            if (rect.width + 1 < inputRect.width) continue;
-            if (el.querySelector('button, [role="button"]')) return el;
-        }
-        return input;
-    }
-
-    function positionSettingsFab() {
-        const fab = document.getElementById('ds-settings-fab');
-        if (!fab || fab.hidden) return;
-        const input = findComposerInput();
-        const rect = input ? findComposerContainer(input).getBoundingClientRect() : null;
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const sig = rect
-            ? [vw, vh, Math.round(rect.left), Math.round(rect.top), Math.round(rect.right), Math.round(rect.bottom)].join(':')
-            : [vw, vh, 'none'].join(':');
-        if (sig === _settingsFabSig) return;   // 位置未变：避免流式渲染期间反复写内联样式
-        _settingsFabSig = sig;
-        if (!rect) {
-            fab.style.removeProperty('right');
-            fab.style.removeProperty('bottom');
-            return;
-        }
-        const fabLeft = vw - SETTINGS_FAB_RIGHT - SETTINGS_FAB_SIZE;
-        const fabTop = vh - SETTINGS_FAB_BOTTOM - SETTINGS_FAB_SIZE;
-        const gap = 8;
-        const overlaps = fabLeft < rect.right + gap && fabLeft + SETTINGS_FAB_SIZE > rect.left - gap
-            && fabTop < rect.bottom + gap && fabTop + SETTINGS_FAB_SIZE > rect.top - gap;
-        if (!overlaps) {
-            // 默认位置（CSS 里的默认同位坐标）
-            fab.style.removeProperty('right');
-            fab.style.removeProperty('bottom');
-            return;
-        }
-        // 与输入区相交：贴到输入区上方，右缘对齐输入区
-        fab.style.right = Math.max(12, Math.round(vw - rect.right)) + 'px';
-        fab.style.bottom = Math.max(12, Math.round(vh - rect.top + 12)) + 'px';
-    }
-
-    function scheduleSettingsFabPosition() {
-        if (_settingsFabRaf) return;
-        _settingsFabRaf = requestAnimationFrame(() => {
-            _settingsFabRaf = 0;
-            positionSettingsFab();
-        });
-    }
-
-    function ensureSettingsFab() {
-        if (!document.body) return;
-        if (document.getElementById('ds-settings-fab')) return;
-        const fab = document.createElement('button');
-        fab.id = 'ds-settings-fab';
-        fab.className = 'ds-settings-fab';
-        fab.type = 'button';
-        fab.dataset.tooltip = '设置';
-        fab.setAttribute('aria-label', '设置');
-        fab.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
-            + '<path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61'
-            + ' l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41'
-            + ' h-3.84c-0.24,0-0.44,0.17-0.48,0.41L9.18,5.18C8.59,5.42,8.06,5.74,7.56,6.12L5.17,5.16C4.95,5.08,4.7,5.15,4.59,5.36L2.67,8.68'
-            + ' c-0.11,0.2-0.06,0.47,0.12,0.61l2.03,1.58C4.78,11.36,4.76,11.68,4.76,12s0.02,0.64,0.07,0.94l-2.03,1.58'
-            + ' c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.43,2.37'
-            + ' c0.04,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.48-0.41l0.43-2.37c0.59-0.24,1.12-0.56,1.62-0.94l2.39,0.96'
-            + ' c0.22,0.08,0.47,0.01,0.59-0.22l1.92-3.32C21.41,13.76,21.36,13.49,21.18,13.35L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6'
-            + ' s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"></path></svg>';
-        fab.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            openControlPanel();
-        });
-        document.body.appendChild(fab);
-        scheduleSettingsFabPosition();
-    }
+    runtime.register({
+        id: 'settings',
+        onSettingsChange(has) {
+            if (!document.getElementById('ds-control-panel-overlay')) return;
+            for (const key of settingReaders.keys()) {
+                if (key !== STORAGE_CODE_IMAGE_PREFS && has(key)) { openControlPanel(); return; }
+            }
+        },
+    });
 
     // ==================== 统一控制面板 ====================
     function openControlPanel() {
-        // 面板重建（如恢复默认设置）后回到上次所在分区，避免导航被打回第一页。
-        // 挂在函数对象上而不是模块级变量：测试 harness 只提取本函数体，模块级变量会缺失。
-        openControlPanel._lastPage = openControlPanel._lastPage || 'fold';
-        // 同理：运行时标记在函数体内计算，保证测试 harness 提取函数体后仍可执行。
-        const isExtensionRuntime = !!(document.documentElement
-            && document.documentElement.dataset.dsExtension === '1');
+        let renderWideWidth;
+        function notifyShortcutChange() {
+            const { CustomEvent } = document.defaultView;
+            document.dispatchEvent(new CustomEvent('ds-shortcut-change', { detail: ctrlEnterEnabled }));
+        }
+        // 手动重开时取消上次重置安排的重建，避免替换正在操作的新面板。
+        clearTimeout(openControlPanel._reopenTimer);
+        const isExtensionRuntime = typeof IS_EXTENSION_INSTANCE !== 'undefined' && IS_EXTENSION_INSTANCE;
         const existingOverlay = document.getElementById('ds-control-panel-overlay');
         if (existingOverlay) existingOverlay.remove();
-        // 面板打开期间隐藏右下角设置入口，关闭后恢复
-        const settingsFab = document.getElementById('ds-settings-fab');
-        if (settingsFab) settingsFab.hidden = true;
-        // 面板每次重建 → 上一轮登记的依赖项作废（否则会持有已移除的节点）
         _panelDepWatchers.length = 0;
 
         const overlay = document.createElement('div');
         overlay.id = 'ds-control-panel-overlay';
-        overlay.style.cssText = `
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(8, 13, 20, .55);
-            -webkit-backdrop-filter: saturate(160%) blur(4px);
-            backdrop-filter: saturate(160%) blur(4px);
-            animation: dsPanelOverlayIn 180ms cubic-bezier(.2, 0, 0, 1) forwards;
-            z-index: 10001; display: flex; align-items: center; justify-content: center;
-        `;
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-label', 'DeepSeekTool 设置');
 
         const panel = document.createElement('div');
         panel.className = 'ds-panel';
 
         // 统一关闭：移除遮罩并恢复右下角设置入口（测试 harness 不含 FAB 函数，用 typeof 守卫）
         const closeOverlay = () => {
+            if (document.getElementById(overlay.id) !== overlay) return;
             overlay.remove();
+            _panelDepWatchers.length = 0;
             const fab = document.getElementById('ds-settings-fab');
             if (fab) fab.hidden = false;
             if (typeof scheduleSettingsFabPosition === 'function') scheduleSettingsFabPosition();
@@ -376,22 +318,10 @@
         const sidebar = document.createElement('aside');
         sidebar.className = 'ds-p-sidebar';
 
-        const NAV_ITEMS = [
-            { key: 'fold', icon: 'code-tags', label: '代码块' },
-            { key: 'table', icon: 'table-large', label: '表格优化导出' },
-            { key: 'mdexport', icon: 'language-markdown', label: '对话导出' },
-            { key: 'thinking', icon: 'brain', label: 'AI 思考折叠' },
-            { key: 'wide', icon: 'monitor', label: '宽屏模式' },
-            { key: 'chat', icon: 'send', label: '聊天发送' },
-            { key: 'folder', icon: 'folder-outline', label: '对话文件夹' },
-        ];
-        const NAV_EXTRA = [
-            { key: 'help', icon: 'help-circle-outline', label: '帮助中心' },
-            { key: 'about', icon: 'information-outline', label: '关于' },
-        ];
+        // 分区标题、图标及控件由下方 sections 统一注册。
 
         // 面板图标：内联 MDI path（Apache-2.0，见 THIRD_PARTY_NOTICES.md），
-        // 生成 data URI，不依赖远程图标服务。左侧导航 / logo 固定亮色，右侧标题随主题取色。
+        // 生成本地矢量遮罩，颜色直接继承当前主题。
         const MDI_ICON_BODIES = {
             "brain": "<path fill=\"currentColor\" d=\"M21.33 12.91c.09 1.55-.62 3.04-1.89 3.95l.77 1.49c.23.45.26.98.06 1.45c-.19.47-.58.84-1.06 1l-.79.25a1.69 1.69 0 0 1-1.86-.55L14.44 18c-.89-.15-1.73-.53-2.44-1.1c-.5.15-1 .23-1.5.23c-.88 0-1.76-.27-2.5-.79c-.53.16-1.07.23-1.62.22c-.79.01-1.57-.15-2.3-.45a4.1 4.1 0 0 1-2.43-3.61c-.08-.72.04-1.45.35-2.11c-.29-.75-.32-1.57-.07-2.33C2.3 7.11 3 6.32 3.87 5.82c.58-1.69 2.21-2.82 4-2.7c1.6-1.5 4.05-1.66 5.83-.37c.42-.11.86-.17 1.3-.17c1.36-.03 2.65.57 3.5 1.64c2.04.53 3.5 2.35 3.58 4.47c.05 1.11-.25 2.2-.86 3.13c.07.36.11.72.11 1.09m-5-1.41c.57.07 1.02.5 1.02 1.07a1 1 0 0 1-1 1h-.63c-.32.9-.88 1.69-1.62 2.29c.25.09.51.14.77.21c5.13-.07 4.53-3.2 4.53-3.25a2.59 2.59 0 0 0-2.69-2.49a1 1 0 0 1-1-1a1 1 0 0 1 1-1c1.23.03 2.41.49 3.33 1.3c.05-.29.08-.59.08-.89c-.06-1.24-.62-2.32-2.87-2.53c-1.25-2.96-4.4-1.32-4.4-.4c-.03.23.21.72.25.75a1 1 0 0 1 1 1c0 .55-.45 1-1 1c-.53-.02-1.03-.22-1.43-.56c-.48.31-1.03.5-1.6.56c-.57.05-1.04-.35-1.07-.9a.97.97 0 0 1 .88-1.1c.16-.02.94-.14.94-.77c0-.66.25-1.29.68-1.79c-.92-.25-1.91.08-2.91 1.29C6.75 5 6 5.25 5.45 7.2C4.5 7.67 4 8 3.78 9c1.08-.22 2.19-.13 3.22.25c.5.19.78.75.59 1.29c-.19.52-.77.78-1.29.59c-.73-.32-1.55-.34-2.3-.06c-.32.27-.32.83-.32 1.27c0 .74.37 1.43 1 1.83c.53.27 1.12.41 1.71.4q-.225-.39-.39-.81a1.038 1.038 0 0 1 1.96-.68c.4 1.14 1.42 1.92 2.62 2.05c1.37-.07 2.59-.88 3.19-2.13c.23-1.38 1.34-1.5 2.56-1.5m2 7.47l-.62-1.3l-.71.16l1 1.25zm-4.65-8.61a1 1 0 0 0-.91-1.03c-.71-.04-1.4.2-1.93.67c-.57.58-.87 1.38-.84 2.19a1 1 0 0 0 1 1c.57 0 1-.45 1-1c0-.27.07-.54.23-.76c.12-.1.27-.15.43-.15c.55.03 1.02-.38 1.02-.92\"/>",
             "code-tags": "<path fill=\"currentColor\" d=\"m14.6 16.6l4.6-4.6l-4.6-4.6L16 6l6 6l-6 6zm-5.2 0L4.8 12l4.6-4.6L8 6l-6 6l6 6z\"/>",
@@ -416,14 +346,15 @@
                 + color + '" fill="' + color + '">' + body + '</svg>';
             return 'data:image/svg+xml,' + encodeURIComponent(svg);
         }
-        const isPanelDark = () => document.body.classList.contains('dark');
-        const mdiNavUrl = (name) => mdiIconDataUrl(name, isPanelDark() ? '#e6eaf2' : '#334155');
-        const mdiHeadUrl = (name) => mdiIconDataUrl(name, isPanelDark() ? '#e4e4e8' : '#1e293b');
-        function makeIconImg(name, cls, url) {
-            const im = document.createElement('img');
-            im.className = cls; im.src = url(name); im.alt = '';
-            im.draggable = false;
-            return im;
+        function makeIconImg(name, cls) {
+            const icon = document.createElement('span');
+            icon.className = cls;
+            icon.setAttribute('aria-hidden', 'true');
+            icon.style.backgroundColor = 'currentColor';
+            const mask = `url("${mdiIconDataUrl(name, 'black')}") center / contain no-repeat`;
+            icon.style.webkitMask = mask;
+            icon.style.mask = mask;
+            return icon;
         }
 
         // 外链卡片（帮助/关于页）：整卡可点跳外链，target=_blank
@@ -433,7 +364,7 @@
             a.href = href;
             a.target = '_blank';
             a.rel = 'noopener';
-            a.appendChild(makeIconImg(iconName, 'ds-link-card-ic', mdiHeadUrl));
+            a.appendChild(makeIconImg(iconName, 'ds-link-card-ic'));
             const tx = document.createElement('span');
             tx.className = 'ds-link-card-tx';
             const t = document.createElement('span');
@@ -497,33 +428,24 @@
         logo.appendChild(logoTx);
         sidebar.appendChild(logo);
 
-        const navBtns = [];
-        function renderNav(items) {
-            items.forEach(item => {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'ds-p-nav';
-                btn.dataset.target = item.key;
-                const ind = document.createElement('span');
-                ind.className = 'ds-p-nav-ind';
-                const bd = document.createElement('span');
-                bd.className = 'ds-p-nav-bd';
-                bd.appendChild(makeIconImg(item.icon, 'ds-p-nav-ic', mdiNavUrl));
-                const lab = document.createElement('span');
-                lab.className = 'ds-p-nav-label';
-                lab.textContent = item.label;
-                bd.appendChild(lab);
-                btn.appendChild(ind);
-                btn.appendChild(bd);
-                sidebar.appendChild(btn);
-                navBtns.push(btn);
-            });
+        function createNavButton(item) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ds-p-nav';
+            btn.dataset.target = item.key;
+
+            const bd = document.createElement('span');
+            bd.className = 'ds-p-nav-bd';
+            bd.appendChild(makeIconImg(item.icon, 'ds-p-nav-ic'));
+            const lab = document.createElement('span');
+            lab.className = 'ds-p-nav-label';
+            lab.textContent = item.label;
+            bd.appendChild(lab);
+
+            btn.appendChild(bd);
+            btn.addEventListener('click', () => showPage(item.key));
+            return btn;
         }
-        renderNav(NAV_ITEMS);
-        const navDivider = document.createElement('div');
-        navDivider.className = 'ds-p-nav-divider';
-        sidebar.appendChild(navDivider);
-        renderNav(NAV_EXTRA);
         panel.appendChild(sidebar);
 
         /* ===== 右侧主区 ===== */
@@ -539,14 +461,13 @@
         closeX.setAttribute('aria-label', '关闭设置');
         closeX.addEventListener('click', closeOverlay);
         topbar.appendChild(closeX);
-        main.appendChild(topbar);
-
         const scroll = document.createElement('div');
         scroll.className = 'ds-p-scroll';
+        scroll.appendChild(topbar);
 
         /* ===== 分区定义（控件工厂返回完整行式 .ds-setting-item） ===== */
         // 关于页版本：扩展发行线独立（manifest.version），userscript 仍显示脚本版本。
-        // 不硬编码扩展版本，避免每次发版漏改；userscript 环境读不到 chrome.runtime 时回退 5.9.0。
+        // 不硬编码扩展版本，避免每次发版漏改；userscript 环境读不到 chrome.runtime 时回退 5.10.0。
         const aboutVersion = (() => {
             if (isExtensionRuntime) {
                 try {
@@ -557,10 +478,21 @@
                     if (v) return v;
                 } catch (e) { /* 忽略：回退到脚本版本 */ }
             }
-            return '5.9.0';
+            return '5.10.0';
         })();
+
+        function createExportAction(label, description, action, onClick) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ds-md-export-run';
+            button.textContent = action;
+            button.addEventListener('click', onClick);
+            return createSettingRow(label, description, button);
+        }
+
+        // 数组顺序就是导航顺序；divider 在该分区前插入分隔线。
         const sections = [
-            { key: 'fold', icon: 'code-tags', title: '代码块', sub: '折叠 · 外观 · 导出', build: () => [
+            { key: 'fold', icon: 'code-tags', label: '代码块', sub: '折叠 · 外观 · 导出', build: () => [
                 createNumberSetting('超过多少行自动折叠', '代码超过这个行数就自动收起；填 0 表示不自动折叠', '行', foldThreshold, value => {
                     foldThreshold = value;
                     GM_setValue(STORAGE_FOLD_THRESHOLD, value);
@@ -597,7 +529,7 @@
                     showToast(`代码块导出按钮已${checked ? '开启' : '关闭'}`);
                 }),
             ] },
-            { key: 'table', icon: 'table-large', title: '表格优化导出', sub: '宽度修复 · 主题配色 · PNG / CSV / Markdown 导出', build: () => [
+            { key: 'table', icon: 'table-large', label: '表格优化导出', sub: '宽度修复 · 主题配色 · PNG / CSV / Markdown 导出', build: () => [
                 createToggleSetting('表格导出按钮', '鼠标移到表格上时，显示导出按钮', tableButtonsEnabled, checked => {
                     tableButtonsEnabled = checked;
                     GM_setValue(STORAGE_TABLE_BUTTONS_ENABLED, checked);
@@ -663,7 +595,7 @@
                     showToast(`导出图片圆角已${checked ? '开启' : '关闭'}`);
                 }),
             ] },
-            { key: 'mdexport', icon: 'language-markdown', title: '对话导出', sub: '勾选内容 → 选格式（Markdown / JSON）→ 导出 .md / .json', build: () => [
+            { key: 'mdexport', icon: 'language-markdown', label: '对话导出', sub: '勾选内容 → 选格式（Markdown / JSON）→ 导出 .md / .json', build: () => [
                 createToggleSetting('启用对话导出', '开启后可以勾选消息导出；关闭后相关入口都会隐藏', mdExportEnabled, checked => {
                     mdExportEnabled = checked;
                     GM_setValue(STORAGE_MD_EXPORT_ENABLED, checked);
@@ -675,32 +607,18 @@
                     GM_setValue(STORAGE_MD_EXPORT_APPEND_DATE, checked);
                     showToast(checked ? '文件名将附加日期' : '文件名不带日期');
                 }, () => !mdExportEnabled),
-                createSettingRow('选择内容并导出', '进入勾选模式：手动勾选想导出的消息，点「导出选中 (n)」后在弹窗里选择导出格式（Markdown / JSON），Markdown 再选内容模板', (() => {
-                    const b = document.createElement('button');
-                    b.type = 'button';
-                    b.className = 'ds-md-export-run';
-                    b.textContent = '开始选择';
-                    b.addEventListener('click', () => {
-                        if (!mdExportEnabled) { showToast('请先开启「启用对话导出」'); return; }
-                        if (mdExportUnit.isSelecting()) mdExportUnit.stopSelection();
-                        closeOverlay();          // 关掉设置面板，让位给勾选态
-                        mdExportUnit.beginExportFlow();
-                    });
-                    return b;
-                })()),
-                createSettingRow('已记住的导出偏好', '上次勾选「记住我的选择」后保存的内容选项与模板；清除后弹窗将回到默认值', (() => {
-                    const b = document.createElement('button');
-                    b.type = 'button';
-                    b.className = 'ds-md-export-run';
-                    b.textContent = '清除记忆';
-                    b.addEventListener('click', () => {
-                        mdExportUnit.clearPrefs();
-                        showToast('已清除记住的导出偏好');
-                    });
-                    return b;
-                })()),
+                createExportAction('选择内容并导出', '进入勾选模式：手动勾选想导出的消息，点「导出选中 (n)」后在弹窗里选择导出格式（Markdown / JSON），Markdown 再选内容模板', '开始选择', () => {
+                    if (!mdExportEnabled) { showToast('请先开启「启用对话导出」'); return; }
+                    if (mdExportUnit.isSelecting()) mdExportUnit.stopSelection();
+                    closeOverlay();          // 关掉设置面板，让位给勾选态
+                    mdExportUnit.beginExportFlow();
+                }),
+                createExportAction('已记住的导出偏好', '上次勾选「记住我的选择」后保存的内容选项与模板；清除后弹窗将回到默认值', '清除记忆', () => {
+                    mdExportUnit.clearPrefs();
+                    showToast('已清除记住的导出偏好');
+                }),
             ] },
-            { key: 'thinking', icon: 'brain', title: 'AI 思考折叠', sub: '「思考过程」自动收起，可随时展开', build: () => [
+            { key: 'thinking', icon: 'brain', label: 'AI 思考折叠', sub: '「思考过程」自动收起，可随时展开', build: () => [
                 createToggleSetting('自动折叠思考区域', 'AI 思考时自动收起「思考过程」；点标题可以展开，展开后本次不会自动收起', autoCollapseThinking, checked => {
                     autoCollapseThinking = checked;
                     GM_setValue(STORAGE_AUTO_COLLAPSE_THINKING, checked);
@@ -718,36 +636,39 @@
                     showToast(`模拟点击折叠已${checked ? '开启' : '关闭'}`);
                 }),
             ] },
-            { key: 'wide', icon: 'monitor', title: '宽屏模式', sub: '消息区加宽，宽度可调', build: () => [
+            { key: 'wide', icon: 'monitor', label: '宽屏模式', sub: '消息区加宽，宽度可调', build: () => [
                 createToggleSetting('启用宽屏布局', '消息区扩展至全宽，减少左右留白', wideScreen, checked => {
+                    if (checked && wideScreenWidth === WIDE_WIDTH_MIN) {
+                        commitWideWidth(WIDE_WIDTH_DEFAULT);
+                        renderWideWidth(wideScreenWidth);
+                        return;
+                    }
                     wideScreen = checked;
                     GM_setValue(STORAGE_WIDE_SCREEN, checked);
                     applyWideScreen(checked);
                     showToast(`宽屏模式已${checked ? '开启' : '关闭'}`);
                 }),
-                createRangeSetting('宽屏宽度', '拖动滑块调节消息区最大宽度；840px 即官网默认宽度，窗口较窄时超出可用宽度的部分会被封顶', {
+                createRangeSetting('宽屏宽度', '也可拖动聊天区两侧的短线；调至 840px 仍保持宽屏，双击短线关闭宽屏。实际宽度受窗口限制', {
                     min: WIDE_WIDTH_MIN, max: WIDE_WIDTH_MAX, step: WIDE_WIDTH_STEP, unit: 'px',
+                    bindValue: render => { renderWideWidth = render; },
                 }, wideScreenWidth, value => {
-                    // 拖动中：只改样式与读数，不重排表格（每帧全量测量会明显掉帧）
-                    wideScreenWidth = value;
-                    applyWideScreen(wideScreen, { skipInvalidate: true });
+                    previewWideWidth(value, false);
                 }, value => {
-                    // 松手：落盘并统一重排表格（拖动阶段宽度已脏，由 applyWideScreen 的脏标记兜住）
-                    wideScreenWidth = value;
-                    GM_setValue(STORAGE_WIDE_WIDTH, value);
-                    applyWideScreen(wideScreen);
+                    commitWideWidth(value);
+                    overlay.querySelector('[data-page="wide"] input[type="checkbox"]').checked = wideScreen;
                     showToast(`宽屏宽度：${value}px`);
                 }, () => !wideScreen),
             ] },
-            { key: 'chat', icon: 'send', title: '聊天发送', sub: '回车发送与快捷键', build: () => [
+            { key: 'chat', icon: 'send', label: '聊天发送', sub: '回车发送与快捷键', build: () => [
                 createToggleSetting('Ctrl+Enter 发送', '开启后 Ctrl+Enter 发送、Enter 换行；关闭后恢复官网默认（Enter 发送）', ctrlEnterEnabled, checked => {
                     ctrlEnterEnabled = checked;
+                    notifyShortcutChange();
                     GM_setValue(STORAGE_CTRL_ENTER, checked);
                     if (!checked) showToast('已恢复 Enter 发送，Shift+Enter 换行');
                     else showToast('已开启 Ctrl+Enter 发送，Enter 换行');
                 }),
             ] },
-            { key: 'folder', icon: 'folder-outline', title: '对话文件夹', sub: '左侧历史栏分组管理（可选模块）', build: () => [
+            { key: 'folder', icon: 'folder-outline', label: '对话文件夹', sub: '左侧历史栏分组管理（可选模块）', build: () => [
                 createToggleSetting('启用文件夹分组', '在左侧对话历史里增加文件夹分组，可以通过会话旁的 ⋯ 菜单移动；关闭后会隐藏分组和标签，重新开启时恢复', folderManagerEnabled, checked => {
                     folderManagerEnabled = checked;
                     GM_setValue(STORAGE_FOLDER_MANAGER, checked);
@@ -761,7 +682,7 @@
                 }, () => !folderManagerEnabled),
             ] },
             {
-                key: 'help', icon: 'help-circle-outline', title: '帮助中心',
+                key: 'help', icon: 'help-circle-outline', label: '帮助中心', divider: true,
                 sub: isExtensionRuntime ? '扩展 · 使用小贴士' : '前置条件 · 使用小贴士',
                 build: () => (isExtensionRuntime ? [
                     createInfoIntro('运行方式', '本面板由「DeepSeek 功能增强工具箱」浏览器扩展提供，仅在 chat.deepseek.com 对话页生效。'),
@@ -781,7 +702,7 @@
                 ]),
             },
             {
-                key: 'about', icon: 'information-outline', title: '关于', sub: '版本 · 许可 · 相关链接 · 致谢',
+                key: 'about', icon: 'information-outline', label: '关于', sub: '版本 · 许可 · 相关链接 · 致谢',
                 build: () => [
                     createInfoIntro('版本', `DeepSeek 功能增强工具箱 v${aboutVersion}`),
                     createInfoIntro('许可', 'MIT 开源许可 · 可自由使用和修改'),
@@ -794,16 +715,16 @@
             },
         ];
         const pages = [];
-        sections.forEach(sec => {
+        function createPage(sec) {
             const page = document.createElement('section');
             page.className = 'ds-p-page';
             page.dataset.page = sec.key;
             const head = document.createElement('div');
             const titleEl = document.createElement('h2');
-            titleEl.appendChild(makeIconImg(sec.icon, 'ds-p-hic', mdiHeadUrl));
+            titleEl.appendChild(makeIconImg(sec.icon, 'ds-p-hic'));
             const titleSpan = document.createElement('span');
             titleSpan.className = 'ds-p-title-text';
-            titleSpan.textContent = sec.title;
+            titleSpan.textContent = sec.label;
             titleEl.appendChild(titleSpan);
             const subEl = document.createElement('div');
             subEl.className = 'ds-p-sub';
@@ -811,21 +732,33 @@
             head.appendChild(titleEl);
             head.appendChild(subEl);
             page.appendChild(head);
-            // 分区内容统一包进白底卡片（antd List 质感），设置行/说明块的横向内边距由卡片统一承接
+            // 分区内容统一包进主题卡片，设置行/说明块的横向内边距由卡片统一承接
             const card = document.createElement('div');
             card.className = 'ds-p-card';
             sec.build().forEach(item => card.appendChild(item));
             page.appendChild(card);
+            return page;
+        }
+
+        for (const section of sections) {
+            if (section.divider) {
+                const divider = document.createElement('div');
+                divider.className = 'ds-p-nav-divider';
+                sidebar.appendChild(divider);
+            }
+            const button = createNavButton(section);
+            const page = createPage(section);
+            sidebar.appendChild(button);
             scroll.appendChild(page);
-            pages.push(page);
-        });
+            pages.push({ key: section.key, button, page });
+        }
         main.appendChild(scroll);
 
         // 底部操作条
         const footer = document.createElement('div');
         footer.className = 'ds-p-footer';
         footer.innerHTML = `
-            <span class="ds-p-reset" id="ds-panel-reset">恢复默认设置</span>
+            <button type="button" class="ds-p-reset" id="ds-panel-reset">恢复默认设置</button>
             <button type="button" class="ds-p-btn" id="ds-panel-close-btn">关闭面板</button>
         `;
         main.appendChild(footer);
@@ -833,16 +766,24 @@
 
         /* ===== 分区切换 ===== */
         function showPage(key) {
-            if (!pages.some(p => p.dataset.page === key)) key = 'fold';
-            openControlPanel._lastPage = key;
-            pages.forEach(p => p.classList.toggle('active', p.dataset.page === key));
-            navBtns.forEach(b => b.classList.toggle('active', b.dataset.target === key));
+            const current = pages.find(entry => entry.key === key) || pages[0];
+            openControlPanel._lastPage = current.key;
+            for (const entry of pages) {
+                const active = entry === current;
+                entry.page.classList.toggle('active', active);
+                entry.button.classList.toggle('active', active);
+                entry.button.setAttribute('aria-current', active ? 'page' : 'false');
+            }
+            scroll.scrollTop = 0;
+            if (sidebar.scrollWidth > sidebar.clientWidth) {
+                const rect = current.button.getBoundingClientRect();
+                sidebar.scrollLeft += rect.left - sidebar.getBoundingClientRect().left - (sidebar.clientWidth - rect.width) / 2;
+            }
         }
-        navBtns.forEach(btn => btn.addEventListener('click', () => showPage(btn.dataset.target)));
-        showPage(openControlPanel._lastPage);   // 首次为第一分区；恢复默认重建后回到原分区
+
 
         footer.querySelector('#ds-panel-close-btn').addEventListener('click', closeOverlay);
-        footer.querySelector('#ds-panel-reset').addEventListener('click', () => {
+        footer.querySelector('#ds-panel-reset').addEventListener('click', function resetSettings() {
             if (confirm('确定恢复所有设置为默认值？\n\n文件夹分组数据会保留；对话导出的记忆和代码块导出图片的样式会清除。')) {
                 foldThreshold = 20; GM_setValue(STORAGE_FOLD_THRESHOLD, 20);
                 previewLines = 0; enablePreviewLines = false; GM_setValue(STORAGE_PREVIEW_LINES, 0);
@@ -857,6 +798,7 @@
                 wideScreen = false; GM_setValue(STORAGE_WIDE_SCREEN, false);
                 wideScreenWidth = WIDE_WIDTH_DEFAULT; GM_setValue(STORAGE_WIDE_WIDTH, WIDE_WIDTH_DEFAULT);
                 ctrlEnterEnabled = false; GM_setValue(STORAGE_CTRL_ENTER, false);
+                notifyShortcutChange();
                 tableButtonsAlways = false; GM_setValue(STORAGE_TABLE_BUTTONS_ALWAYS, false); setTableButtonsAlways(false);
                 pinGroupCollapsible = false; GM_setValue(STORAGE_PIN_COLLAPSIBLE, false);
                 codeBgEnhance = true; GM_setValue(STORAGE_CODE_BG, true);
@@ -883,22 +825,30 @@
                 reapplyThinkingSections();
                 document.querySelectorAll('.ds-markdown table').forEach(t => applyTableStyles(t));
                 showToast('已恢复默认设置');
-                // 保留 300ms 让「已恢复」toast 在面板重建前可见；导航位置由 _lastPanelPage 保留，
-                // 不会再被打回第一页。
+                // 让提示先显示，再重建同一分区。
                 closeOverlay();
-                setTimeout(() => openControlPanel(), 300);
+                openControlPanel._reopenTimer = setTimeout(openControlPanel, 300);
             }
         });
 
-        overlay.appendChild(panel);
-        document.body.appendChild(overlay);
-        overlay.addEventListener('click', e => {
-            if (e.target === overlay) closeOverlay();
-            // 点击面板外部关闭所有下拉
-            if (!e.target.closest('.ds-custom-select')) {
-                document.querySelectorAll('.ds-custom-select-dropdown').forEach(d => d.style.display = 'none');
-            }
-        });
+        function mountOverlay() {
+            const settingsFab = document.getElementById('ds-settings-fab');
+            if (settingsFab) settingsFab.hidden = true;
+            overlay.appendChild(panel);
+            document.body.appendChild(overlay);
+            overlay.addEventListener('click', e => {
+                if (e.target === overlay) closeOverlay();
+            });
+            overlay.addEventListener('keydown', e => {
+                if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    closeOverlay();
+                }
+            });
+        }
+        mountOverlay();
+        showPage(openControlPanel._lastPage);
+        closeX.focus({ preventScroll: true });
     }
 
     // 控件工厂
@@ -941,6 +891,7 @@
         const ctrl = document.createElement('div');
         ctrl.className = 'ds-setting-ctrl';
         ctrl.appendChild(controlEl);
+        ctrl.querySelector('input, button')?.setAttribute('aria-label', labelText);
         item.appendChild(labelBlock);
         item.appendChild(ctrl);
         if (isDynamic) _panelDepWatchers.push({ el: item, test: resolve });
@@ -950,7 +901,7 @@
 
     function createNumberSetting(labelText, description, unit, currentValue, onChange) {
         const wrap = document.createElement('div');
-        wrap.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        wrap.className = 'ds-number-field';
         const input = document.createElement('input');
         input.type = 'number'; input.value = currentValue; input.min = 0; input.step = 1;
         input.className = 'ds-panel-input';
@@ -994,10 +945,34 @@
         trigger.className = 'ds-custom-select-trigger';
         const dropdown = document.createElement('div');
         dropdown.className = 'ds-custom-select-dropdown';
-        dropdown.style.display = 'none';
+        function setOpen(open) {
+            trigger.setAttribute('aria-expanded', String(open));
+            dropdown.style.display = open ? 'block' : 'none';
+        }
+        setOpen(false);
+        container.addEventListener('focusout', e => {
+            if (!container.contains(e.relatedTarget)) setOpen(false);
+        });
+        container.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && dropdown.style.display !== 'none') {
+                e.stopPropagation();
+                setOpen(false);
+                trigger.focus();
+            }
+            if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+            e.preventDefault();
+            if (dropdown.style.display === 'none') trigger.click();
+            const items = Array.from(dropdown.children);
+            const index = items.indexOf(e.target);
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+            const next = index < 0 ? dropdown.querySelector('.active') || items[0]
+                : items[(index + step + items.length) % items.length];
+            next?.focus();
+        });
         let selectedLabel = '';
         options.forEach(opt => {
-            const item = document.createElement('div');
+            const item = document.createElement('button');
+            item.type = 'button';
             item.className = 'ds-custom-select-option';
             item.textContent = opt.label;
             item.dataset.value = opt.value;
@@ -1011,7 +986,8 @@
                 dropdown.querySelectorAll('.ds-custom-select-option').forEach(o => o.classList.remove('active'));
                 item.classList.add('active');
                 trigger.textContent = opt.label;
-                dropdown.style.display = 'none';
+                setOpen(false);
+                trigger.focus();
                 onChange(opt.value);
                 refreshPanelDeps();
             });
@@ -1021,13 +997,10 @@
 
         trigger.addEventListener('click', (e) => {
             e.stopPropagation();
-            // 关闭所有其他下拉
-            document.querySelectorAll('.ds-custom-select-dropdown').forEach(d => {
-                d.style.display = 'none';
-                d.classList.remove('drop-up');
-            });
-            dropdown.style.display = 'block';
-            dropdown.classList.remove('drop-up');
+            const opening = dropdown.style.display === 'none';
+            setOpen(opening);
+            if (!opening) return;
+            dropdown.style.maxHeight = '';
             // 展开方向自适应：下方空间不足而上方便够时向上展开。
             // 否则下拉会被 .ds-p-scroll（overflow-y:auto）整块裁掉 —— 实测靠底部的
             // 「表格宽度 / 列过多时」在贴底位置展开时 0 个选项可见，看起来像"点了没反应"。
@@ -1036,9 +1009,11 @@
             const need = dropdown.offsetHeight;
             const scroller = container.closest('.ds-p-scroll');
             const box = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-            if (host.bottom + GAP + need > box.bottom && host.top - GAP - need >= box.top) {
-                dropdown.classList.add('drop-up');
-            }
+            const above = host.top - box.top - GAP;
+            const below = box.bottom - host.bottom - GAP;
+            const up = need > below && above > below;
+            dropdown.classList.toggle('drop-up', up);
+            dropdown.style.maxHeight = Math.min(210, Math.max(0, up ? above : below)) + 'px';
         });
 
         container.appendChild(trigger);
@@ -1069,6 +1044,7 @@
             input.style.setProperty('--ds-range-pct', ((v - opts.min) / span * 100).toFixed(2) + '%');
         };
         render(currentValue);
+        opts.bindValue?.(value => { input.value = value; render(value); });
         // input：拖动过程（每帧）—— 只做视觉预览，调用方负责传 skipInvalidate 之类的轻路径
         input.addEventListener('input', () => {
             const v = Number(input.value);
@@ -1112,7 +1088,7 @@
         input.addEventListener('pointerdown', startPeek);
         // 键盘调值同样进透视；Esc 立即复原
         input.addEventListener('keydown', e => {
-            if (e.key === 'Escape') { stopPeek(); return; }
+            if (e.key === 'Escape') { e.stopPropagation(); stopPeek(); return; }
             if (e.key.indexOf('Arrow') === 0 || e.key === 'Home' || e.key === 'End'
                 || e.key === 'PageUp' || e.key === 'PageDown') startPeek();
         });
@@ -1151,20 +1127,11 @@
     function reapplyFoldToAllCodeBlocks() {
         document.querySelectorAll('pre').forEach(pre => {
             pre.removeAttribute('data-fold-processed');
-            if (pre.dataset.origDisplay) {
-                pre.style.display = pre.dataset.origDisplay;
-                delete pre.dataset.origDisplay;
-            }
-            if (pre.dataset.origMaxHeight) {
-                pre.style.maxHeight = pre.dataset.origMaxHeight;
-                pre.style.overflow = pre.dataset.origOverflow || '';
-                delete pre.dataset.origMaxHeight;
-                delete pre.dataset.origOverflow;
-            }
-            pre.classList.remove('ds-fold-preview');
-            // 两类按钮都要一并清除再重建：只删折叠按钮会让导出按钮残留，
-            // 且折叠按钮被删后 append 到末尾会造成两按钮顺序错乱。
-            pre.parentElement?.querySelectorAll('.ds-fold-btn, .ds-code-export-btn')
+
+            const wrapper = foldWrappers.get(pre);
+            wrapper?.remove();
+            foldWrappers.delete(pre);
+            findButtonContainer(pre)?.querySelectorAll('.ds-fold-btn, .ds-code-export-btn')
                 .forEach(b => b.remove());
             addFoldButtonToCodeBlock(pre);
         });
@@ -1177,50 +1144,37 @@
         delete host.dataset.dsOrigPosition;
     }
 
-    function removeTableButtons(table) {
-        const bc = _btnsOfTable.get(table);
-        if (bc) {
-            bc.remove();
-            _tableOfBtns.delete(bc);
+    function disposeTableButtons(bc) {
+        const host = bc.parentElement;
+        const table = _tableOfBtns.get(bc);
+        bc.disposeHover?.();
+        bc.remove();
+        _tableOfBtns.delete(bc);
+        if (table && _btnsOfTable.get(table) === bc) {
             _btnsOfTable.delete(table);
+            table.removeAttribute('data-internal-buttons-added');
         }
-        // 旧版本把按钮挂在 table 内；当前版本挂在消息体上。两种都清。
-        const legacy = table.querySelector('.table-internal-buttons');
-        if (legacy) legacy.remove();
-        const host = table.closest('.ds-markdown') || table.parentElement;
-        if (host && host.querySelectorAll('table').length === 1) {
-            host.querySelectorAll('.table-internal-buttons').forEach(b => b.remove());
-        }
-        table.removeAttribute('data-internal-buttons-added');
         restoreButtonHostPosition(host);
     }
 
-    // 热更新后新实例的 WeakMap 是空的，但旧实例的按钮仍在 DOM。
-    // 单表格消息直接整组重建；多表格消息按「按钮组数量不得超过表格数量」兜底，
-    // 保留后 N 组（新实例按表格顺序追加，旧组在前）。
-    function dedupeTableButtons() {
-        document.querySelectorAll('.ds-markdown').forEach(host => {
-            const tableCount = host.querySelectorAll('table').length;
-            const btns = [...host.querySelectorAll('.table-internal-buttons')];
-            if (tableCount > 0 && btns.length > tableCount) {
-                btns.slice(0, btns.length - tableCount).forEach(b => b.remove());
-            }
+    function removeTableButtons(table) {
+        const bc = _btnsOfTable.get(table);
+        if (bc) disposeTableButtons(bc);
+        table.removeAttribute('data-internal-buttons-added');
+    }
+
+    // 相同数量不代表一一对应。热更新、克隆节点留下的无主组必须解除监听后重建。
+    function dedupeTableButtons(root = document) {
+        root.querySelectorAll('.table-internal-buttons').forEach(bc => {
+            const table = _tableOfBtns.get(bc);
+            if (!table?.isConnected || _btnsOfTable.get(table) !== bc
+                || table.closest('.ds-markdown') !== bc.parentElement) disposeTableButtons(bc);
         });
     }
 
     function toggleTableButtons(enabled) {
-        if (enabled) dedupeTableButtons();
-        document.querySelectorAll('.ds-markdown table').forEach(table => {
-            const bc = _btnsOfTable.get(table);
-            if (enabled) {
-                if (!bc || !bc.isConnected) {
-                    table.removeAttribute('data-internal-buttons-added');
-                    addButtonsToTable(table);
-                }
-            } else {
-                removeTableButtons(table);
-            }
-        });
+        dedupeTableButtons();
+        document.querySelectorAll('.ds-markdown table').forEach(enabled ? addButtonsToTable : removeTableButtons);
     }
 
     function reapplyThinkingSections() {
@@ -1233,6 +1187,7 @@
         } else {
             // 关闭时移除 CSS 模式样式，并恢复被旧版本 inline display:none 隐藏的正文，
             // 保证「关闭即恢复」；已经由原生点击折叠的区域仍需用户手动展开（DeepSeek 自己管理状态）。
+            stopThinking();
             removeThinkCssStyle();
             cleanupThinkState();
         }
@@ -1260,7 +1215,7 @@
 
     function applyWideScreen(on, opts) {
         const html = document.documentElement;
-        const nextPx = wideScreenWidth + 'px';
+        const nextPx = (opts?.width ?? wideScreenWidth) + 'px';
         const prevPx = html.style.getPropertyValue('--ds-wide-max-width').trim();
         const wasOn = html.classList.contains('ds-wide-screen');
         const changed = wasOn !== !!on || (!!on && prevPx !== nextPx);
@@ -1269,14 +1224,208 @@
         // 消息区最大宽度 840（官网默认）↔ 设定值，正文与表格的可用宽度随之变化；
         // 表格宽度是 px 快照、不会自动跟随，必须显式失效重算。
         // init() 后续本来就会 processAllTables()，用 skipInvalidate 跳过首轮重复重排。
-        const needsRelayout = changed || (!!on && _wideLayoutPx !== nextPx);
+        const needsRelayout = changed || _wideLayoutPx === null || (!!on && _wideLayoutPx !== nextPx);
         if (opts && opts.skipInvalidate) {
             _wideLayoutPx = null;      // 本轮没重排：留下脏标记，交给下一次落地调用
         } else if (needsRelayout) {
             _wideLayoutPx = nextPx;
-            invalidateTableLayout();
+            runtime.dispatch('onReadingWidthChange', 'commit');
         }
     }
+
+    // 预览不改动已保存状态，取消时直接使用最新配置（包括其他标签的更新）。
+    function previewWideWidth(width, dragging = true) {
+        const value = normalizeWideWidth(width);
+        if (dragging && !document.documentElement.classList.contains('ds-wide-preview')) {
+            document.documentElement.classList.add('ds-wide-preview');
+            runtime.dispatch('onReadingWidthChange', 'preview');
+        }
+        applyWideScreen(true, { width: value, skipInvalidate: true });
+    }
+
+    function finishWidePreview() {
+        document.documentElement.classList.remove('ds-wide-preview');
+        applyWideScreen(wideScreen);
+    }
+
+    // 840px 是有效宽屏值；只有显式恢复官网布局才关闭模式。
+    function commitWideWidth(width, enabled = true) {
+        const value = normalizeWideWidth(width);
+        if (wideScreenWidth !== value) {
+            wideScreenWidth = value;
+            GM_setValue(STORAGE_WIDE_WIDTH, value);
+        }
+        if (wideScreen !== enabled) {
+            wideScreen = enabled;
+            GM_setValue(STORAGE_WIDE_SCREEN, enabled);
+        }
+        finishWidePreview();
+    }
+
+    runtime.register({
+        id: 'widescreen',
+        init() { applyWideScreen(wideScreen, { skipInvalidate: true }); },
+        onSettingsChange(has) {
+            const layoutChanged = has(STORAGE_TABLE_WIDTH_ALGO, STORAGE_TABLE_FILL, STORAGE_TABLE_OVERFLOW);
+            if (has(STORAGE_WIDE_SCREEN, STORAGE_WIDE_WIDTH)) {
+                applyWideScreen(wideScreen, { skipInvalidate: layoutChanged });
+            }
+        },
+    });
+
+    // 句柄挂在消息列表内，滚轮仍由原列表接收。定位以正文盒为准，不依赖官网哈希类名。
+    function createWidthHandles() {
+        let list, content, observer, drag, frame, composer;
+        const grips = [];
+        const bounds = new Map();
+
+        function position() {
+            if (!content?.isConnected) return;
+            const box = list.getBoundingClientRect();
+            const text = content.getBoundingClientRect();
+            const top = Math.max(0, box.top);
+            const inputTop = composer?.isConnected ? composer.getBoundingClientRect().top : Infinity;
+            const bottom = Math.min(innerHeight, box.bottom, inputTop > top ? inputTop : Infinity);
+            const y = (top + bottom) / 2;
+            for (const [i, grip] of grips.entries()) {
+                const x = i ? text.right + 16 : text.left - 16;
+                grip.hidden = !text.width || box.width <= WIDE_WIDTH_MIN || bottom - top < 120
+                    || x < box.left + 8 || x > box.right - 16;
+                bounds.set(grip, { x, top, bottom, hidden: grip.hidden, blocked: false });
+                grip.style.pointerEvents = '';
+                grip.style.left = x + 'px';
+                grip.style.top = y + 'px';
+                grip.style.height = Math.max(0, bottom - top) + 'px';
+            }
+        }
+
+        // 官网滚动层横跨整个窗口，不能仅靠 z-index 避让其内部按钮。
+        // 仅在热区内检查下层命中，避免滚动层的变换影响导出按钮。
+        function yieldToButtons(e) {
+            if (drag) return;
+            for (const grip of grips) {
+                const area = bounds.get(grip);
+                if (!area || area.hidden) continue;
+                const near = Math.abs(e.clientX - area.x) <= 16 && e.clientY >= area.top && e.clientY <= area.bottom;
+                if (!near && !area.blocked) continue;
+                const blocked = near && document.elementsFromPoint(e.clientX, e.clientY)
+                    .some(el => el.closest('.table-internal-buttons, button, a, [role="button"], input, textarea'));
+                if (area.blocked !== blocked) {
+                    area.blocked = blocked;
+                    grip.style.pointerEvents = blocked ? 'none' : '';
+                }
+            }
+        }
+
+        function preview() {
+            frame = 0;
+            if (!drag || drag.value === drag.rendered) return;
+            drag.rendered = drag.value;
+            previewWideWidth(drag.value);
+            drag.grip.firstChild.textContent = drag.value + ' px';
+            position();
+        }
+
+        function finish(save = false) {
+            if (!drag) return;
+            const { grip, id, value, rendered } = drag;
+            drag = null;
+            cancelAnimationFrame(frame);
+            frame = 0;
+            if (grip.hasPointerCapture(id)) grip.releasePointerCapture(id);
+            grip.firstChild.textContent = '';
+            if (save && (rendered != null || value !== (wideScreen ? wideScreenWidth : WIDE_WIDTH_MIN))) {
+                commitWideWidth(value);
+            } else if (rendered != null) finishWidePreview();
+            position();
+        }
+
+        function begin(e, direction) {
+            if (drag || e.button !== 0 || !e.isPrimary || e.pointerType === 'touch') return;
+            e.preventDefault();
+            const grip = e.currentTarget;
+            grip.setPointerCapture(e.pointerId);
+            const width = wideScreen ? wideScreenWidth : WIDE_WIDTH_MIN;
+            // 当已保存值大于当前窗口，从可用上限起拖，避免内拖时出现空行程。
+            const start = Math.min(width, list.clientWidth);
+            drag = { grip, direction, id: e.pointerId, x: e.clientX, start, value: width };
+        }
+
+        function move(e) {
+            if (e.pointerId !== drag?.id) return;
+            const delta = (e.clientX - drag.x) * drag.direction * 2;
+            drag.value = normalizeWideWidth(Math.min(list.clientWidth, drag.start + delta));
+            if (!frame && (drag.rendered != null || drag.value !== (wideScreen ? wideScreenWidth : WIDE_WIDTH_MIN))) {
+                frame = requestAnimationFrame(preview);
+            }
+        }
+
+        function detach() {
+            finish();
+            observer?.disconnect();
+            window.removeEventListener('pointermove', yieldToButtons, true);
+            bounds.clear();
+            for (const grip of grips.splice(0)) grip.remove();
+            content = list = null;
+        }
+
+        function mount() {
+            const next = document.querySelector('.ds-virtual-list--printable .ds-virtual-list-items')
+                || document.querySelector('.ds-virtual-list .ds-virtual-list-items:has(.ds-message, .ds-markdown)');
+            const body = next?.querySelector('.ds-virtual-list-visible-items') || next?.querySelector('.ds-message, .ds-markdown');
+            if (body === content) return;
+            detach();
+            if (!body) return;
+            content = body;
+            list = next.closest('.ds-virtual-list');
+            for (const direction of [-1, 1]) {
+                const grip = document.createElement('div');
+                grip.className = 'ds-width-grip';
+                grip.title = '拖动调整聊天宽度 · 双击恢复官网宽度';
+                grip.appendChild(document.createElement('span'));
+                grip.addEventListener('pointerdown', e => begin(e, direction));
+                grip.addEventListener('pointermove', move);
+                grip.addEventListener('pointerup', e => { if (e.pointerId === drag?.id) finish(true); });
+                for (const type of ['pointercancel', 'lostpointercapture']) {
+                    grip.addEventListener(type, e => { if (e.pointerId === drag?.id) finish(); });
+                }
+                grip.addEventListener('dblclick', () => commitWideWidth(WIDE_WIDTH_MIN, false));
+                grips.push(grip);
+                list.appendChild(grip);
+            }
+            window.addEventListener('pointermove', yieldToButtons, { capture: true, passive: true });
+            observer.observe(list);
+            observer.observe(content);
+            position();
+        }
+
+        return {
+            id: 'width-handles',
+            init(signal) {
+                if (typeof ResizeObserver === 'undefined') return;
+                observer = new ResizeObserver(position);
+                window.addEventListener('blur', () => finish(), { signal });
+                window.addEventListener('keydown', e => {
+                    if (drag && e.key === 'Escape') { e.preventDefault(); finish(); }
+                }, { signal, capture: true });
+                mount();
+            },
+            onMutation({ added }) {
+                if (!observer || content?.isConnected) return;
+                const targets = '.ds-virtual-list-visible-items, .ds-message, .ds-markdown';
+                if (content || added.some(el => el.matches(targets) || el.querySelector(targets))) mount();
+            },
+            onComposerResize(host) {
+                composer = host;
+                position();
+            },
+            onSettingsChange(has) {
+                if (has(STORAGE_WIDE_SCREEN, STORAGE_WIDE_WIDTH)) finish();
+            },
+            destroy: detach,
+        };
+    }
+    runtime.register(createWidthHandles());
 
     // 导出按钮“恒显”开关：切换 html.ds-export-always 让 .table-internal-buttons 不再依赖悬停即可见
     function setTableButtonsAlways(on) {
@@ -1325,6 +1474,8 @@
         .ds-code-export-btn svg { width: 20px; height: 20px; display: block; }
         /* 对话导出勾选态下整体隐藏，避免与勾选交互互相干扰（与 .table-internal-buttons 同策略） */
         .ds-md-selection-active .ds-code-export-btn { display: none !important; }
+        pre.ds-fold-hidden { display: none !important; }
+        pre.ds-fold-preview { max-height: var(--ds-fold-limit) !important; overflow: hidden !important; }
         .ds-fold-preview::after { content: " ..."; display: block; text-align: center; color: inherit; opacity: 0.6; margin-top: 4px; }
 
         /* ===== 页面内设置入口（右下角悬浮按钮） =====
@@ -1338,33 +1489,28 @@
             box-sizing: border-box;
             width: 38px; height: 38px; padding: 0;
             display: inline-grid; place-items: center;
-            border: 1px solid #e0e2e6;
+            border: 1px solid var(--dst-line);
             border-radius: 12px;
-            background: linear-gradient(180deg, #ffffff, #f8fafc);
-            color: #181d26;
-            box-shadow: 0 0 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(45, 127, 249, .18);
+            background: var(--dst-card);
+            color: var(--dst-fg);
+            box-shadow: 0 2px 8px #0002;
             cursor: pointer;
             transition: transform 180ms cubic-bezier(.2, 0, 0, 1),
                         border-color 180ms cubic-bezier(.2, 0, 0, 1),
                         box-shadow 180ms cubic-bezier(.2, 0, 0, 1);
         }
-        .ds-settings-fab:hover { transform: translateY(-1px); border-color: rgba(27, 97, 201, .22); }
+        .ds-settings-fab:hover { transform: translateY(-1px); border-color: var(--dst-muted); }
         .ds-settings-fab:active { transform: translateY(0); }
-        .ds-settings-fab:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(27, 97, 201, .22); }
+        .ds-settings-fab:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--dst-muted); }
         .ds-settings-fab svg { width: 18px; height: 18px; display: block; }
         /* 作者样式的 display 会覆盖 UA 的 [hidden]，必须显式声明 */
         .ds-settings-fab[hidden] { display: none !important; }
-        body.dark .ds-settings-fab {
-            border-color: rgba(216, 225, 240, .14);
-            background: linear-gradient(180deg, #151f2e, #101a28);
-            color: #eef3fb;
-        }
         /* 悬浮提示：贴在按钮左侧，不遮挡页面内容 */
         .ds-settings-fab::after {
             content: attr(data-tooltip);
             position: absolute; right: calc(100% + 10px); top: 50%;
             padding: 5px 9px; border-radius: 8px;
-            background: #181d26; color: #f9fcff;
+            background: var(--dst-accent); color: var(--dst-on-accent);
             font: 500 12px/1.35 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
             white-space: nowrap; pointer-events: none;
             opacity: 0; visibility: hidden;
@@ -1377,74 +1523,44 @@
         .ds-settings-fab:focus-visible::after {
             opacity: 1; visibility: visible; transform: translateY(-50%) translateX(0);
         }
-        body.dark .ds-settings-fab::after { background: #eef3fb; color: #111826; }
         /* 勾选态下隐藏，与表格 / 代码块按钮同策略 */
         .ds-md-selection-active .ds-settings-fab { display: none !important; }
 
         /* ===== 设置面板 — 左右布局（深浅双主题） ===== */
-        .ds-panel {
-            width: min(1040px, 94vw); height: min(680px, 86vh);
-            display: flex; overflow: hidden;
-            border-radius: 16px;
-            box-shadow: var(--dsp-shadow-dialog);
-            font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-            /* 浅色令牌 —— 与对话导出弹窗（--ds-md-*，定义在 body 上）**同源同值**：
-               主色 #1b61c9、边框 #e0e2e6、表面 #fff / #f8fafc、蓝调极轻阴影、统一 cubic-bezier。
-               两套变量各自独立定义（不互相 var 引用，避免设置面板反向依赖导出功能），
-               取值靠本注释对齐 —— 改动任一侧须同步另一侧，否则会重新漂移。 */
-            --dsp-content-bg: #f5f8fc;
-            --dsp-topbar-bg: #ffffff;
-            --dsp-title: #181d26;
-            --dsp-text: #181d26;
-            --dsp-sub: rgba(24, 29, 38, .78);
-            --dsp-line: #e0e2e6;
-            --dsp-divider: rgba(24, 29, 38, .08);
-            --dsp-ctrl-bg: #ffffff;
-            --dsp-ctrl-border: #e0e2e6;
-            --dsp-accent: #1b61c9;
-            --dsp-accent-deep: #164fa8;
-            --dsp-ring: rgba(27, 97, 201, .22);
-            --dsp-switch-knob: #ffffff;
-            --dsp-shadow-xs: 0 0 1px rgba(0, 0, 0, .18), 0 1px 2px rgba(45, 127, 249, .18);
-            --dsp-shadow-sm: 0 0 1px rgba(0, 0, 0, .18), 0 1px 3px rgba(45, 127, 249, .22);
-            --dsp-shadow-dialog: 0 0 1px rgba(0, 0, 0, .18), 0 12px 40px -12px rgba(45, 127, 249, .32);
-            --dsp-scroll-thumb: rgba(100, 116, 139, .3);
-            --dsp-scroll-thumb-hover: rgba(100, 116, 139, .52);
-            --dsp-opt-hover: rgba(27, 97, 201, .06);
-            --dsp-opt-active: rgba(27, 97, 201, .12);
-            --dsp-sidebar-bg: #f5f8fc;
-            --dsp-sidebar-border: rgba(24, 29, 38, .10);
-            --dsp-nav-text: rgba(24, 29, 38, .72);
-            --dsp-nav-hover-bg: rgba(24, 29, 38, .045);
-            --dsp-nav-active-bg: rgba(27, 97, 201, .10);
-            --dsp-nav-active-text: #1b61c9;
-            color: var(--dsp-text);
+        /* @theme-start */
+        .ds-panel, .ds-settings-fab {
+            color-scheme: light;
+            --dst-fg: #191919; --dst-muted: #666; --dst-bg: #fdfdfd;
+            --dst-card: #fff; --dst-soft: #f3f3f3; --dst-hover: #eee; --dst-line: #e6e6e6;
+            --dst-accent: #191919; --dst-on-accent: #fff; --dst-danger: #a03636;
+            --dst-radius: 18px; --dst-control-radius: 16px;
+            --dst-shadow: 0 20px 60px #0002, 0 2px 8px #0001;
         }
-        body.dark .ds-panel {
-            --dsp-content-bg: #0f1722;
-            --dsp-topbar-bg: #151f2e;
-            --dsp-title: #eef3fb;
-            --dsp-text: #eef3fb;
-            --dsp-sub: rgba(238, 243, 251, .76);
-            --dsp-line: rgba(216, 225, 240, .14);
-            --dsp-divider: rgba(216, 225, 240, .08);
-            --dsp-ctrl-bg: rgba(216, 225, 240, .06);
-            --dsp-ctrl-border: rgba(216, 225, 240, .14);
-            --dsp-ring: rgba(27, 97, 201, .22);
-            --dsp-switch-knob: #f1f5fb;
-            --dsp-shadow-xs: 0 0 1px rgba(0, 0, 0, .28), 0 1px 2px rgba(45, 127, 249, .24);
-            --dsp-shadow-sm: 0 2px 4px rgba(0, 0, 0, .34), 0 10px 24px -20px rgba(45, 127, 249, .22);
-            --dsp-shadow-dialog: 0 0 1px rgba(0, 0, 0, .4), 0 16px 48px -16px rgba(0, 0, 0, .62);
-            --dsp-scroll-thumb: rgba(255, 255, 255, .16);
-            --dsp-scroll-thumb-hover: rgba(255, 255, 255, .3);
-            --dsp-opt-hover: rgba(27, 97, 201, .18);
-            --dsp-opt-active: rgba(27, 97, 201, .32);
-            --dsp-sidebar-bg: #0f1722;
-            --dsp-sidebar-border: rgba(216, 225, 240, .10);
-            --dsp-nav-text: rgba(238, 243, 251, .72);
-            --dsp-nav-hover-bg: rgba(238, 243, 251, .06);
-            --dsp-nav-active-bg: rgba(27, 97, 201, .26);
-            --dsp-nav-active-text: #8fb5ff;
+        body.dark .ds-panel, body.dark .ds-settings-fab {
+            color-scheme: dark;
+            --dst-fg: #fafafa; --dst-muted: #bcbcbc; --dst-bg: #212121;
+            --dst-card: #292929; --dst-soft: #303030; --dst-hover: #393939; --dst-line: #414141;
+            --dst-accent: #fafafa; --dst-on-accent: #191919; --dst-danger: #ffa1a1;
+            --dst-shadow: 0 20px 60px #0007;
+        }
+        /* @theme-end */
+        #ds-control-panel-overlay {
+            position: fixed; inset: 0; z-index: 10001;
+            display: flex; align-items: center; justify-content: center;
+            background: #0006; backdrop-filter: blur(5px);
+            animation: dsPanelOverlayIn 180ms ease-out;
+        }
+        .ds-panel {
+            width: min(1000px, 94vw); height: min(700px, 88dvh);
+            display: flex; overflow: hidden; border-radius: 32px;
+            box-shadow: var(--dst-shadow); background: var(--dst-bg); color: var(--dst-fg);
+            font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            --dsp-ring: color-mix(in srgb, var(--dst-fg) 22%, transparent);
+            --dsp-shadow-xs: 0 1px 3px #0002;
+            --dsp-shadow-sm: 0 3px 12px #0002;
+            --dsp-scroll-thumb: var(--dsp-ring);
+            --dsp-scroll-thumb-hover: var(--dst-muted);
+            --dsp-accent-deep: color-mix(in srgb, var(--dst-accent) 85%, var(--dst-card));
         }
         .ds-panel *, .ds-panel *::before, .ds-panel *::after { box-sizing: border-box; }
 
@@ -1453,13 +1569,9 @@
         @keyframes dsPanelIn { from { opacity: 0; transform: scale(.94) translateY(16px); } to { opacity: 1; transform: scale(1) translateY(0); } }
         .ds-panel { animation: dsPanelIn 280ms cubic-bezier(.16, 1, .3, 1) forwards; }
 
-        /* 左导航 — 深蓝渐变（两主题一致） */
+        /* 侧栏使用低对比底色，选中项浮在独立表面上。 */
         .ds-p-sidebar {
-            width: 248px; flex-shrink: 0;
-            background: linear-gradient(180deg,
-                color-mix(in srgb, var(--dsp-sidebar-bg) 94%, var(--dsp-topbar-bg) 6%) 0%,
-                var(--dsp-sidebar-bg) 100%);
-            border-right: 1px solid var(--dsp-sidebar-border);
+            width: 218px; flex-shrink: 0; background: var(--dst-soft);
             display: flex; flex-direction: column; gap: 2px;
             padding: 24px 14px 18px;
             overflow-y: auto; user-select: none; -webkit-user-select: none;
@@ -1470,50 +1582,45 @@
         .ds-p-sidebar::-webkit-scrollbar-thumb { background: var(--dsp-scroll-thumb); border-radius: 999px; }
         .ds-p-logo {
             display: flex; align-items: center; gap: 12px;
-            margin: 0 0 18px;
-            padding: 16px 14px;
-            border-radius: 16px;
-            background: #4d6bfe;
-            color: #ffffff;
+            padding: 4px 10px 22px; color: var(--dst-fg);
         }
-        .ds-p-logo-ic { width: 38px; height: 38px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+        .ds-p-logo-ic { width: 38px; height: 38px; background: #4d6bfe; border-radius: 13px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
         .ds-p-logo-ic-img { width: 38px; height: 38px; display: block; }
         .ds-p-logo-t { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
-        .ds-p-logo-s { font-size: 11px; color: rgba(255,255,255,.72); margin-top: 2px; }
+        .ds-p-logo-s { font-size: 11px; color: var(--dst-muted); margin-top: 2px; }
         .ds-p-nav {
             display: flex; align-items: center; width: 100%;
             padding: 0; border: none; background: transparent; cursor: pointer;
             font-family: inherit; text-align: left; outline: none;
         }
-        .ds-p-nav-ind { display: none; }
+
         .ds-p-nav-bd {
             flex: 1; display: flex; align-items: center; gap: 10px;
-            padding: 10px 12px; border-radius: 12px;
-            color: var(--dsp-nav-text); font-size: 14px; font-weight: 500;
+            padding: 11px 14px; border-radius: var(--dst-control-radius);
+            color: var(--dst-fg); font-size: 14px; font-weight: 500;
             transition: background-color 180ms cubic-bezier(.2, 0, 0, 1), color 180ms cubic-bezier(.2, 0, 0, 1);
         }
         .ds-p-nav-ic { width: 20px; height: 20px; display: block; flex: none; }
         .ds-p-nav-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-        .ds-p-nav-divider { height: 1px; background: var(--dsp-divider); margin: 10px 12px; flex-shrink: 0; }
-        .ds-p-nav:hover .ds-p-nav-bd { background: var(--dsp-nav-hover-bg); color: var(--dsp-text); }
-        .ds-p-nav.active .ds-p-nav-bd { background: var(--dsp-nav-active-bg); color: var(--dsp-nav-active-text); font-weight: 600; }
+        .ds-p-nav-divider { height: 1px; background: var(--dst-line); margin: 10px 12px; flex-shrink: 0; }
+        .ds-p-nav:hover .ds-p-nav-bd { background: var(--dst-hover); color: var(--dst-fg); }
+        .ds-p-nav.active .ds-p-nav-bd { background: var(--dst-card); color: var(--dst-fg); font-weight: 600; box-shadow: var(--dsp-shadow-xs); }
+        .ds-p-nav:focus-visible .ds-p-nav-bd { outline: 2px solid var(--dst-fg); }
 
         /* 右主区 */
-        .ds-p-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--dsp-content-bg); }
+        .ds-p-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--dst-bg); }
+        .ds-p-scroll { position: relative; }
         .ds-p-topbar {
-            flex-shrink: 0; height: 52px;
-            display: flex; align-items: center; justify-content: flex-end;
-            padding: 0 20px; background: var(--dsp-topbar-bg);
-            border-bottom: 1px solid var(--dsp-line);
+            position: absolute; top: 16px; right: 20px; z-index: 1;
         }
         .ds-p-close {
             width: 32px; height: 32px; display: grid; place-items: center;
-            border: 0; background: transparent; cursor: pointer; padding: 0;
-            color: var(--dsp-sub); font-size: 15px; line-height: 1;
-            border-radius: 10px;
+            border: 0; background: var(--dst-soft); cursor: pointer; padding: 0;
+            color: var(--dst-muted); font-size: 15px; line-height: 1;
+            border-radius: 50%;
             transition: background-color 120ms cubic-bezier(.2, 0, 0, 1), color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1);
         }
-        .ds-p-close:hover { background: var(--dsp-content-bg); color: var(--dsp-text); box-shadow: var(--dsp-shadow-xs); }
+        .ds-p-close:hover { background: var(--dst-bg); color: var(--dst-fg); box-shadow: var(--dsp-shadow-xs); }
         .ds-p-close:focus, .ds-p-close:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--dsp-ring); }
         .ds-p-scroll { flex: 1; overflow-y: auto; padding: 28px 32px 32px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
         .ds-p-scroll:hover { scrollbar-color: var(--dsp-scroll-thumb) transparent; }
@@ -1534,55 +1641,55 @@
             to { opacity: 1; transform: translateY(0); }
         }
         .ds-p-page h2 {
-            margin: 0 0 4px; font-size: 20px; font-weight: 600;
+            margin: 0 42px 6px 0; font-size: 22px; font-weight: 600;
             display: flex; align-items: center; gap: 9px;
-            color: var(--dsp-title); letter-spacing: .1px;
+            color: var(--dst-fg); letter-spacing: .1px;
             user-select: none; -webkit-user-select: none;
         }
         .ds-p-hic { width: 26px; height: 26px; flex: none; }
         /* 帮助/关于：说明字块 */
         .ds-info { padding: 12px 0; }
-        .ds-info + .ds-info { border-top: 1px solid var(--dsp-divider); }
-        .ds-info-title { font-size: 13px; font-weight: 600; color: var(--dsp-text); margin-bottom: 4px; user-select: none; -webkit-user-select: none; }
-        .ds-info-body { font-size: 13px; color: var(--dsp-sub); line-height: 1.7; user-select: text; }
+        .ds-info + .ds-info { border-top: 1px solid var(--dst-line); }
+        .ds-info-title { font-size: 13px; font-weight: 600; color: var(--dst-fg); margin-bottom: 4px; user-select: none; -webkit-user-select: none; }
+        .ds-info-body { font-size: 13px; color: var(--dst-muted); line-height: 1.7; user-select: text; }
         /* 帮助/关于：外链卡片组 */
-        .ds-link-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 6px 0 2px; }
+        .ds-link-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px; margin: 6px 0 2px; }
         .ds-link-card {
             display: flex; align-items: center; gap: 11px;
-            padding: 12px 14px; border-radius: 12px; text-decoration: none;
-            background: var(--dsp-ctrl-bg); border: 1px solid var(--dsp-ctrl-border);
+            padding: 12px 14px; border-radius: var(--dst-control-radius); text-decoration: none;
+            background: var(--dst-card); border: 1px solid var(--dst-line);
             transition: border-color 180ms cubic-bezier(.2, 0, 0, 1), box-shadow 180ms cubic-bezier(.2, 0, 0, 1), transform 180ms cubic-bezier(.2, 0, 0, 1);
         }
-        .ds-link-card:hover { border-color: var(--dsp-accent); transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
+        .ds-link-card:hover { border-color: var(--dst-accent); transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); }
         .ds-link-card-ic { width: 26px; height: 26px; flex: none; }
         .ds-link-card-tx { min-width: 0; display: flex; flex-direction: column; }
-        .ds-link-card-title { font-size: 14px; font-weight: 600; color: var(--dsp-text); line-height: 1.3; }
-        .ds-link-card-desc { font-size: 12px; color: var(--dsp-sub); margin-top: 2px; line-height: 1.45; }
+        .ds-link-card-title { font-size: 14px; font-weight: 600; color: var(--dst-fg); line-height: 1.3; }
+        .ds-link-card-desc { font-size: 12px; color: var(--dst-muted); margin-top: 2px; line-height: 1.45; }
         .ds-p-sub {
-            font-size: 13px; line-height: 1.55; color: var(--dsp-sub);
+            font-size: 13px; line-height: 1.55; color: var(--dst-muted);
             padding-bottom: 0; margin-bottom: 18px;
             user-select: text;
         }
-        /* 分区内容卡片（白底承载内容行，分隔线收进卡内，与 #f5f8fc 页底形成层次） */
+        /* 分区卡片 */
         .ds-p-card {
-            background: var(--dsp-ctrl-bg);
-            border: 1px solid var(--dsp-line);
-            border-radius: 16px;
+            background: var(--dst-card);
+            border: 1px solid var(--dst-line);
+            border-radius: var(--dst-radius);
             padding: 2px 18px;
         }
 
         /* 行式设置项 */
         .ds-setting-item {
             display: flex; align-items: center; justify-content: space-between;
-            gap: 20px; padding: 15px 0;
-            border-bottom: 1px solid var(--dsp-divider);
+            gap: 16px; padding: 16px 0;
+            border-bottom: 1px solid var(--dst-line);
         }
         .ds-setting-item:last-child { border-bottom: none; }
         .ds-setting-label { min-width: 0; }
-        .ds-setting-title { font-size: 14px; font-weight: 600; color: var(--dsp-text); user-select: none; -webkit-user-select: none; }
+        .ds-setting-title { font-size: 14px; font-weight: 600; color: var(--dst-fg); user-select: none; -webkit-user-select: none; }
         .ds-setting-label small {
-            display: block; margin-top: 3px; font-size: 12px; font-weight: 400;
-            color: var(--dsp-sub); line-height: 1.55; user-select: text;
+            display: block; margin-top: 4px; font-size: 12.5px; font-weight: 400;
+            color: var(--dst-muted); line-height: 1.55; user-select: text;
         }
         .ds-setting-ctrl { flex-shrink: 0; margin-left: 12px; }
 
@@ -1592,9 +1699,9 @@
             padding: 9px 12px 9px 13px;
             border: 1px solid color-mix(in srgb, #d97706 24%, transparent);
             border-left: 3px solid color-mix(in srgb, #d97706 62%, transparent);
-            border-radius: 10px;
+            border-radius: var(--dst-control-radius);
             background: color-mix(in srgb, #f59e0b 8%, transparent);
-            color: var(--dsp-sub);
+            color: var(--dst-muted);
             font-size: 12px;
             line-height: 1.65;
             user-select: text;
@@ -1605,27 +1712,26 @@
             background: color-mix(in srgb, #fbbf24 9%, transparent);
         }
 
-        /* Switch（滑杆式）—— 与导出弹窗 .ds-md-switch 同构：
-           1px 描边 + color-mix 轨道底 + 品牌色选中态 + 统一 cubic-bezier 缓动 */
+        /* 开关：开启时反转滑块颜色，保证两种主题都有对比度。 */
         .ds-switch { position: relative; display: inline-block; width: 44px; height: 24px; cursor: pointer; flex-shrink: 0; }
         .ds-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
         .ds-slider {
             position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-            background-color: color-mix(in srgb, var(--dsp-ctrl-border) 78%, var(--dsp-ctrl-bg) 22%);
-            border: 1px solid var(--dsp-ctrl-border);
-            border-radius: 12px;
+            background-color: color-mix(in srgb, var(--dst-line) 78%, var(--dst-card) 22%);
+            border: 1px solid var(--dst-line);
+            border-radius: var(--dst-control-radius);
             transition: background-color 180ms cubic-bezier(.2, 0, 0, 1), border-color 180ms cubic-bezier(.2, 0, 0, 1), box-shadow 180ms cubic-bezier(.2, 0, 0, 1);
         }
         /* 滑块沿用浅色：弹窗深色用 surface 作球色，在深色轨道上对比不足，此处保留可辨识度 */
         .ds-slider::before {
             content: ""; position: absolute; top: calc(50% - 9px); left: 1px;
             height: 18px; width: 18px; border-radius: 50%;
-            background: var(--dsp-switch-knob);
+            background: #fff;
             box-shadow: var(--dsp-shadow-xs);
             transition: transform 180ms cubic-bezier(.2, 0, 0, 1);
         }
-        .ds-switch input:checked + .ds-slider { background-color: var(--dsp-accent); border-color: var(--dsp-accent); }
-        .ds-switch input:checked + .ds-slider::before { transform: translateX(20px); }
+        .ds-switch input:checked + .ds-slider { background-color: var(--dst-accent); border-color: var(--dst-accent); }
+        .ds-switch input:checked + .ds-slider::before { transform: translateX(20px); background: var(--dst-on-accent); }
         .ds-switch input:focus-visible + .ds-slider { outline: 0; box-shadow: 0 0 0 3px var(--dsp-ring); }
         /* 依赖项未开启 → 子开关置灰不可点（Ant Design disabled 语义：降透明度 + not-allowed） */
         .ds-setting-item.dsDisabled { opacity: .55; }
@@ -1635,41 +1741,42 @@
         .ds-custom-select-trigger.ds-select-disabled { cursor: not-allowed; }
 
         /* 数字输入 / 单位 */
+        .ds-number-field { display: flex; gap: 6px; align-items: center; }
         .ds-setting-ctrl input[type="number"] {
             width: 96px; padding: 9px 12px;
-            border: 1px solid var(--dsp-ctrl-border); border-radius: 10px;
-            background: var(--dsp-ctrl-bg); color: var(--dsp-text);
+            border: 1px solid var(--dst-line); border-radius: var(--dst-control-radius);
+            background: var(--dst-card); color: var(--dst-fg);
             font-size: 14px; font-family: inherit; outline: none;
             transition: border-color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1);
         }
         .ds-setting-ctrl input[type="number"]:focus {
-            border-color: var(--dsp-accent);
+            border-color: var(--dst-accent);
             box-shadow: 0 0 0 3px var(--dsp-ring);
         }
-        .ds-panel-unit { font-size: 13px; color: var(--dsp-sub); }
+        .ds-panel-unit { font-size: 13px; color: var(--dst-muted); }
 
         /* 滑轨（range）—— 轨道底色由 --ds-range-pct 驱动：已选段品牌色、未选段控件底，
            这样「不加载滚动条样式」也能看出当前位置；读数在右侧用等宽数字对齐。 */
         .ds-range { display: flex; align-items: center; gap: 10px; }
         .ds-range-input {
             -webkit-appearance: none; appearance: none;
-            width: 150px; height: 4px; margin: 0; padding: 0;
+            width: clamp(90px, 14vw, 150px); height: 4px; margin: 0; padding: 0;
             border-radius: 2px; outline: none; cursor: pointer;
             background: linear-gradient(to right,
-                var(--dsp-accent) 0 var(--ds-range-pct, 0%),
-                color-mix(in srgb, var(--dsp-ctrl-border) 78%, var(--dsp-ctrl-bg) 22%) var(--ds-range-pct, 0%) 100%);
+                var(--dst-accent) 0 var(--ds-range-pct, 0%),
+                color-mix(in srgb, var(--dst-line) 78%, var(--dst-card) 22%) var(--ds-range-pct, 0%) 100%);
         }
         /* 滑块球沿用开关的白色 + 品牌色描边：深色面板里仍能看清 */
         .ds-range-input::-webkit-slider-thumb {
             -webkit-appearance: none; appearance: none;
             width: 16px; height: 16px; border-radius: 50%;
-            background: #fff; border: 2px solid var(--dsp-accent);
+            background: var(--dst-on-accent); border: 2px solid var(--dst-accent);
             box-shadow: var(--dsp-shadow-xs); cursor: pointer;
             transition: box-shadow 140ms cubic-bezier(.2, 0, 0, 1);
         }
         .ds-range-input::-moz-range-thumb {
             width: 12px; height: 12px; border-radius: 50%;
-            background: #fff; border: 2px solid var(--dsp-accent);
+            background: var(--dst-on-accent); border: 2px solid var(--dst-accent);
             box-shadow: var(--dsp-shadow-xs); cursor: pointer;
         }
         .ds-range-input::-moz-range-track { height: 4px; border-radius: 2px; background: transparent; }
@@ -1677,7 +1784,7 @@
         .ds-range-input:disabled { cursor: not-allowed; }
         .ds-range-value {
             min-width: 52px; text-align: right;
-            font-size: 13px; font-variant-numeric: tabular-nums; color: var(--dsp-text);
+            font-size: 13px; font-variant-numeric: tabular-nums; color: var(--dst-fg);
         }
 
         /* 拖动滑轨时的「透视模式」：把遮罩与面板整体隐形，只留正在拖动的那条滑轨，
@@ -1704,54 +1811,57 @@
         /* 悬浮滑轨自身补一层底，落在任意页面内容上都能看清。
            不给 padding：按下瞬间改盒子尺寸会让滑轨跳一下，改用不占布局的光晕。 */
         #ds-control-panel-overlay.ds-peek .ds-peek-target {
-            background: var(--dsp-ctrl-bg); border-radius: 999px;
-            box-shadow: 0 0 0 8px var(--dsp-ctrl-bg), var(--dsp-shadow-sm);
+            background: var(--dst-card); border-radius: 999px;
+            box-shadow: 0 0 0 8px var(--dst-card), var(--dsp-shadow-sm);
         }
 
         /* 自定义下拉（深浅自适应）—— 描边/圆角/焦点环与弹窗控件同源 */
         .ds-custom-select { position: relative; min-width: 178px; }
         .ds-custom-select-trigger {
             width: 100%; padding: 9px 30px 9px 12px;
-            border: 1px solid var(--dsp-ctrl-border); border-radius: 10px;
-            background: var(--dsp-ctrl-bg); color: var(--dsp-text);
+            border: 1px solid var(--dst-line); border-radius: var(--dst-control-radius);
+            background: var(--dst-card); color: var(--dst-fg);
             font-size: 14px; font-family: inherit; cursor: pointer;
             text-align: left; outline: none;
             transition: border-color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1);
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%2394a3b8' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23888888' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
             background-repeat: no-repeat; background-position: right 11px center;
             -webkit-appearance: none; appearance: none;
         }
-        .ds-custom-select-trigger:focus { border-color: var(--dsp-accent); box-shadow: 0 0 0 3px var(--dsp-ring); }
+        .ds-custom-select-trigger:focus { border-color: var(--dst-accent); box-shadow: 0 0 0 3px var(--dsp-ring); }
         .ds-custom-select-dropdown {
             position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 10002;
-            background: var(--dsp-ctrl-bg); border: 1px solid var(--dsp-ctrl-border);
-            border-radius: 12px; overflow: hidden;
+            background: var(--dst-card); border: 1px solid var(--dst-line);
+            border-radius: var(--dst-control-radius); overflow: hidden;
             box-shadow: var(--dsp-shadow-sm), 0 8px 20px -12px rgba(0, 0, 0, .3);
             max-height: 210px; overflow-y: auto;
         }
         /* 向上展开（下方空间不足时由 JS 加类）—— 避免被滚动容器裁掉 */
         .ds-custom-select-dropdown.drop-up { top: auto; bottom: calc(100% + 6px); }
         .ds-custom-select-option {
+            display: block; width: 100%; border: none; background: transparent; text-align: left; font-family: inherit;
             padding: 9px 12px; font-size: 14px; cursor: pointer;
-            color: var(--dsp-text); transition: background-color 120ms cubic-bezier(.2, 0, 0, 1);
+            color: var(--dst-fg); transition: background-color 120ms cubic-bezier(.2, 0, 0, 1);
         }
-        .ds-custom-select-option:hover { background: var(--dsp-opt-hover); }
-        .ds-custom-select-option.active { background: var(--dsp-opt-active); font-weight: 600; }
+        .ds-custom-select-option:hover { background: var(--dst-soft); }
+        .ds-custom-select-option:focus-visible { outline: 2px solid var(--dst-fg); outline-offset: -3px; }
+        .ds-custom-select-option.active { background: var(--dst-hover); font-weight: 600; }
 
         /* 底部操作条 */
         .ds-p-footer {
             flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
-            padding: 14px 32px; border-top: 1px solid var(--dsp-line);
-            background: var(--dsp-topbar-bg);
+            padding: 16px 32px; border-top: 1px solid var(--dst-line);
+            background: var(--dst-bg);
         }
         .ds-p-reset {
-            font-size: 12.5px; color: var(--dsp-sub); cursor: pointer;
+            background: transparent; border: none; padding: 8px 0; font-family: inherit;
+            font-size: 12.5px; color: var(--dst-muted); cursor: pointer;
             user-select: none; -webkit-user-select: none; transition: color .15s;
         }
-        .ds-p-reset:hover { color: var(--dsp-accent); }
+        .ds-p-reset:hover { color: var(--dst-accent); }
         .ds-p-btn {
-            padding: 10px 20px; border: 1px solid var(--dsp-accent); border-radius: 12px;
-            background: var(--dsp-accent); color: #fff;
+            padding: 10px 26px; border: 1px solid var(--dst-accent); border-radius: var(--dst-control-radius);
+            background: var(--dst-accent); color: var(--dst-on-accent);
             font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer;
             box-shadow: var(--dsp-shadow-xs);
             transition: background-color 120ms cubic-bezier(.2, 0, 0, 1), border-color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1), transform 120ms cubic-bezier(.2, 0, 0, 1);
@@ -1762,13 +1872,13 @@
 
         /* 对话导出：设置页内的执行按钮（次级描边按钮，与弹窗 .ds-md-dlg-cancel 同圆角/同缓动） */
         .ds-md-export-run {
-            padding: 9px 18px; border: 1px solid var(--dsp-accent); border-radius: 12px;
-            background: transparent; color: var(--dsp-accent);
+            padding: 9px 18px; border: 1px solid var(--dst-accent); border-radius: var(--dst-control-radius);
+            background: transparent; color: var(--dst-accent);
             font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer;
             transition: background-color 120ms cubic-bezier(.2, 0, 0, 1), color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1), transform 120ms cubic-bezier(.2, 0, 0, 1);
             white-space: nowrap;
         }
-        .ds-md-export-run:hover { background: var(--dsp-accent); color: #fff; box-shadow: var(--dsp-shadow-xs); transform: translateY(-1px); }
+        .ds-md-export-run:hover { background: var(--dst-accent); color: var(--dst-on-accent); box-shadow: var(--dsp-shadow-xs); transform: translateY(-1px); }
         .ds-md-export-run:active { transform: translateY(0); }
         .ds-md-export-run:focus, .ds-md-export-run:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--dsp-ring); }
 
@@ -2206,38 +2316,66 @@
             .ds-md-template-options { grid-template-columns: 1fr; }
         }
 
-        /* 响应式：窄屏导航转横排、设置项纵向 */
-        @media (max-width: 640px) {
-            .ds-panel { flex-direction: column; height: 92vh; }
-            .ds-p-sidebar {
-                width: 100%; flex-direction: row; flex-wrap: wrap;
-                padding: 12px 10px 10px; overflow-y: visible; max-height: 150px;
-                border-right: none; border-bottom: 1px solid var(--dsp-sidebar-border);
+        @media (prefers-reduced-motion: reduce) {
+            #ds-control-panel-overlay, .ds-panel, .ds-panel *, .ds-panel *::before {
+                animation: none !important; transition: none !important;
             }
-            .ds-p-logo { display: none; }
-            .ds-p-nav { width: auto; flex: 1 0 calc(50% - 8px); }
+        }
+        /* 横向标签条始终只占一行，给滚动内容留出空间。 */
+        @media (max-width: 760px) {
+            .ds-panel { flex-direction: column; height: 94dvh; border-radius: 22px; }
+            .ds-p-sidebar {
+                width: 100%; flex-direction: row; padding: 10px; overflow-x: auto;
+                border-bottom: 1px solid var(--dst-line);
+            }
+            .ds-p-logo, .ds-p-nav-divider { display: none; }
+            .ds-p-nav { width: auto; flex: none; }
             .ds-p-nav-bd { padding: 8px 10px; }
-            .ds-p-nav-ind { display: none; }
+            .ds-p-main { min-height: 0; }
+            .ds-p-footer { padding: 12px 16px; }
             .ds-p-scroll { padding: 20px 16px 24px; }
             .ds-p-card { padding: 2px 14px; }
-            .ds-setting-item { flex-direction: column; align-items: flex-start; gap: 10px; }
-            .ds-setting-ctrl { margin-left: 0; width: 100%; }
-            .ds-custom-select { min-width: 100%; }
-            .ds-setting-ctrl input[type="number"] { width: 100%; }
-            .ds-range { width: 100%; }
+            .ds-setting-item:not(:has(.ds-switch)) { flex-direction: column; align-items: stretch; gap: 10px; }
+            .ds-setting-ctrl { margin-left: 0; }
+            .ds-custom-select { min-width: 0; }
             .ds-range-input { flex: 1; width: auto; }
         }
 
         /* 宽屏模式 — 只加宽消息区（设置面板「宽屏模式」的定义：消息区加宽，宽度可调）。
            数值不写死：JS 按滑轨设定写 --ds-wide-max-width（840–1320px，默认 1000），
            这里只负责把消息列表的 --message-list-max-width 覆盖成它 —— 拖动滑轨无需刷新页面。
-           作用域：只匹配包含 .ds-markdown 的消息虚拟列表项，不碰输入区（输入区继承 :root 的 840px，
+           作用域：只匹配聊天消息列表，不碰输入区（输入区继承 :root 的 840px，
            这是功能定义边界，不是遗漏）。:has() 用于官网把变量引用移出内联 style 后仍能命中；
            旧的内联 style 子串条件保留为兜底。 */
+        html.ds-wide-screen .ds-virtual-list--printable .ds-virtual-list-items,
+        html.ds-wide-screen .ds-virtual-list .ds-virtual-list-items:has(.ds-message),
         html.ds-wide-screen [class*="ds-virtual-list-items"]:has(.ds-markdown),
         html.ds-wide-screen [class*="ds-virtual-list-items"][style*="--message-list-max-width"] {
             --message-list-max-width: var(--ds-wide-max-width, 1000px) !important;
         }
+
+        /* 透明热区紧贴正文外侧；悬停或拖动时才显示短线和辅助线。 */
+        .ds-width-grip {
+            position: fixed; z-index: 5; transform: translate(-50%, -50%);
+            width: 32px; cursor: ew-resize; user-select: none;
+            color: #3268dd; opacity: 0; transition: opacity .14s;
+        }
+        .ds-width-grip::before, .ds-width-grip::after {
+            content: ""; position: absolute; inset: 0 15px; border-radius: 4px;
+            background: currentColor; opacity: 0; transition: opacity .14s;
+        }
+        .ds-width-grip::after { inset: 50% 14px auto; height: 48px; transform: translateY(-50%); opacity: 1; }
+        .ds-width-grip:hover::before, .ds-wide-preview .ds-width-grip::before { opacity: .22; }
+        body.dark .ds-width-grip { color: #91b4ff; }
+        .ds-width-grip:hover, .ds-wide-preview .ds-width-grip { opacity: 1; }
+        .ds-width-grip span {
+            position: absolute; top: calc(50% - 58px); left: 50%; transform: translateX(-50%);
+            font: 600 12px/24px system-ui; white-space: nowrap; padding: 0 8px;
+            border-radius: 7px; background: #3268dd; color: white; pointer-events: none;
+        }
+        .ds-width-grip span:empty, .ds-md-selection-active .ds-width-grip,
+        body:has(#ds-control-panel-overlay) .ds-width-grip { display: none; }
+        html.ds-wide-preview, html.ds-wide-preview * { cursor: ew-resize !important; user-select: none !important; }
 
         /* 表格样式 — 公共布局（不涉及颜色，所有模式共用） */
         .ds-markdown table {
@@ -2318,6 +2456,16 @@
         }
         .ds-table-scroll-host .ds-scroll-area__horizontal-bar:active {
             background: rgba(79,70,229,0.62) !important;
+        }
+
+        @media screen {
+            .ds-markdown thead.ds-follow-head {
+                position: relative; z-index: 2;
+                transform: translateY(var(--ds-head-y));
+                background: #fff;
+                box-shadow: 0 2px 4px rgba(0,0,0,.09);
+            }
+            body.dark .ds-markdown thead.ds-follow-head { background: #212121; }
         }
 
         /* === Plan A：透明叠加色（自动适应浅色/深色） === */
@@ -2564,23 +2712,32 @@
         return getLineCount(preEl) > previewLines;
     }
 
+    // 只操作本模块的类和变量，不把预览限高当作官网的原始高度保存。
+    function clearCodeFold(pre) {
+        pre.classList.remove('ds-fold-preview', 'ds-fold-hidden');
+        pre.style.removeProperty('--ds-fold-limit');
+        // 兼容旧实例留下的快照：原始值与当前预览值相同且禁止滚动时，快照已被污染。
+        const { origDisplay, origMaxHeight, origOverflow } = pre.dataset;
+        if (origMaxHeight !== undefined) {
+            const stale = origOverflow === 'hidden' && pre.style.overflow === 'hidden'
+                && origMaxHeight === pre.style.maxHeight && /^\d+(?:\.\d+)?px$/.test(origMaxHeight);
+            pre.style.maxHeight = stale ? '' : origMaxHeight;
+            pre.style.overflow = stale ? '' : origOverflow || '';
+            delete pre.dataset.origMaxHeight;
+            delete pre.dataset.origOverflow;
+        }
+        if (origDisplay !== undefined) {
+            pre.style.display = origDisplay === 'none' ? '' : origDisplay;
+            delete pre.dataset.origDisplay;
+        }
+    }
+
     function collapseBlock(preEl, btn) {
         if (shouldUsePreviewMode(preEl)) {
-            const lh = getLineHeight(preEl);
-            const maxH = lh * previewLines;
-            if (!preEl.dataset.origMaxHeight) {
-                preEl.dataset.origMaxHeight = preEl.style.maxHeight || '';
-                preEl.dataset.origOverflow = preEl.style.overflow || '';
-            }
-            preEl.style.maxHeight = maxH + 'px';
-            preEl.style.overflow = 'hidden';
+            preEl.style.setProperty('--ds-fold-limit', getLineHeight(preEl) * previewLines + 'px');
             preEl.classList.add('ds-fold-preview');
         } else {
-            if (!preEl.dataset.origDisplay) {
-                preEl.dataset.origDisplay = window.getComputedStyle(preEl).display;
-            }
-            preEl.style.display = 'none';
-            preEl.classList.remove('ds-fold-preview');
+            preEl.classList.add('ds-fold-hidden');
         }
         const iconDiv = btn.querySelector('.fold-icon');
         if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_UP;
@@ -2589,22 +2746,14 @@
     }
 
     function expandBlock(preEl, btn) {
-        if (preEl.dataset.origMaxHeight !== undefined) {
-            preEl.style.maxHeight = preEl.dataset.origMaxHeight || '';
-            preEl.style.overflow = preEl.dataset.origOverflow || '';
-            preEl.classList.remove('ds-fold-preview');
-        }
-        if (preEl.dataset.origDisplay !== undefined) {
-            preEl.style.display = preEl.dataset.origDisplay || '';
-        } else {
-            preEl.style.display = '';
-        }
+        clearCodeFold(preEl);
         const iconDiv = btn.querySelector('.fold-icon');
         if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_DOWN;
         btn.querySelector('span').textContent = btnTextFold;
         btn.setAttribute('aria-label', '折叠代码块');
     }
 
+    const foldWrappers = new WeakMap();
     function findButtonContainer(preEl) {
         const codeBlock = preEl.closest('.md-code-block');
         if (!codeBlock) return null;
@@ -2623,50 +2772,50 @@
         return null;
     }
 
-    function createFoldButton(preEl) {
-        if (!preEl.dataset.origDisplay) preEl.dataset.origDisplay = window.getComputedStyle(preEl).display;
-        const shouldAutoFold = foldThreshold > 0 && getLineCount(preEl) > foldThreshold;
-        let isFolded = false;
-        if (shouldAutoFold) {
-            if (shouldUsePreviewMode(preEl)) {
-                const lh = getLineHeight(preEl);
-                const maxH = lh * previewLines;
-                if (!preEl.dataset.origMaxHeight) {
-                    preEl.dataset.origMaxHeight = preEl.style.maxHeight || '';
-                    preEl.dataset.origOverflow = preEl.style.overflow || '';
-                }
-                preEl.style.maxHeight = maxH + 'px';
-                preEl.style.overflow = 'hidden';
-                preEl.classList.add('ds-fold-preview');
-            } else {
-                preEl.style.display = 'none';
-                preEl.classList.remove('ds-fold-preview');
-            }
-            isFolded = true;
+    // 只跟踪尚未跨过阈值的块。自动收起或手动操作后不再干涉该块。
+    const streamButtons = new WeakMap();
+    const growingBlocks = new Set();
+    let growthFrame = 0;
+    function trackGrowth(records) {
+        if (!(foldThreshold > 0)) return;
+        for (const record of records) {
+            const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+            const pre = node?.closest('pre');
+            if (pre && streamButtons.has(pre)) growingBlocks.add(pre);
         }
+        if (growthFrame || !growingBlocks.size) return;
+        growthFrame = requestAnimationFrame(() => {
+            growthFrame = 0;
+            for (const pre of growingBlocks) {
+                const button = streamButtons.get(pre);
+                if (!pre.isConnected || !button?.isConnected || !(foldThreshold > 0)) continue;
+                if (getLineCount(pre) <= foldThreshold) continue;
+                streamButtons.delete(pre);
+                collapseBlock(pre, button);
+            }
+            growingBlocks.clear();
+        });
+    }
 
+    function createFoldButton(preEl) {
+        clearCodeFold(preEl);
+        streamButtons.delete(preEl);
         const btn = document.createElement('button');
         btn.className = 'ds-fold-btn';
         const iconDiv = document.createElement('div');
         iconDiv.className = 'fold-icon';
-        iconDiv.innerHTML = isFolded ? ICON_CHEVRON_UP : ICON_CHEVRON_DOWN;
-        const textSpan = document.createElement('span');
-        textSpan.textContent = isFolded ? btnTextUnfold : btnTextFold;
         btn.appendChild(iconDiv);
-        btn.appendChild(textSpan);
-        btn.setAttribute('aria-label', isFolded ? '展开代码块' : '折叠代码块');
-
+        btn.appendChild(document.createElement('span'));
+        if (foldThreshold > 0 && getLineCount(preEl) > foldThreshold) {
+            collapseBlock(preEl, btn);
+        } else {
+            expandBlock(preEl, btn);
+            if (foldThreshold > 0) streamButtons.set(preEl, btn);
+        }
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
-            let currentlyFolded;
-            if (preEl.dataset.origMaxHeight !== undefined && preEl.style.maxHeight && preEl.style.maxHeight !== 'none') {
-                currentlyFolded = true;
-            } else if (preEl.style.display === 'none') {
-                currentlyFolded = true;
-            } else {
-                currentlyFolded = false;
-            }
-            if (currentlyFolded) expandBlock(preEl, btn);
+            streamButtons.delete(preEl);
+            if (preEl.matches('.ds-fold-preview, .ds-fold-hidden')) expandBlock(preEl, btn);
             else collapseBlock(preEl, btn);
         });
         return btn;
@@ -2697,13 +2846,13 @@
     // 开关切换时即时增删全部代码块的导出按钮（只动导出按钮，不影响折叠按钮）
     function applyCodeExportButtons(enabled) {
         document.querySelectorAll('pre').forEach(pre => {
-            const block = pre.closest('.md-code-block');
-            if (!block) return;
-            const existing = block.querySelector('.ds-code-export-btn');
+            const container = foldWrappers.get(pre) || findButtonContainer(pre);
+            if (!container) return;
+            const existing = container.querySelector('.ds-code-export-btn');
             if (enabled) {
                 if (existing) return;
-                const container = findButtonContainer(pre);
-                if (container) container.appendChild(createCodeExportButton(pre));
+                container.appendChild(createCodeExportButton(pre));
+                ensureButtonOrder(container);
             } else if (existing) {
                 existing.remove();
             }
@@ -2741,6 +2890,7 @@
             wrapper.style.marginBottom = '6px';
             if (codeExportEnabled) wrapper.appendChild(createCodeExportButton(preEl));
             wrapper.appendChild(createFoldButton(preEl));
+            foldWrappers.set(preEl, wrapper);
             preEl.parentNode.insertBefore(wrapper, preEl);
         }
         preEl.setAttribute(processedAttr, 'true');
@@ -2763,7 +2913,6 @@
     }
 
     function deduplicateButtons() {
-        dedupeTableButtons();
         // 通过按钮文字或类名找到按钮容器，去重其中的折叠按钮与导出按钮
         const seen = new Set();
         const dedupeIn = (container) => {
@@ -2790,7 +2939,37 @@
         });
     }
 
-
+    runtime.register({
+        id: 'code-fold',
+        init() {
+            applyCodeBlockBg(codeBgEnhance, codeBgLevel);
+            cleanupLegacyWrappers();
+            deduplicateButtons();
+            processAllExistingCodeBlocks();
+        },
+        onSettingsChange(has) {
+            if (has(STORAGE_FOLD_THRESHOLD, STORAGE_PREVIEW_LINES)) {
+                reapplyFoldToAllCodeBlocks();  // 同时按当前开关重建导出按钮
+            } else if (has(STORAGE_CODE_EXPORT_ENABLED)) {
+                applyCodeExportButtons(codeExportEnabled);
+            }
+            if (has(STORAGE_CODE_BG, STORAGE_CODE_BG_LEVEL)) applyCodeBlockBg(codeBgEnhance, codeBgLevel);
+        },
+        destroy() {
+            cancelAnimationFrame(growthFrame);
+            growthFrame = 0;
+            growingBlocks.clear();
+        },
+        onMutation({ added, records }) {
+            trackGrowth(records);
+            const blocks = new Set();
+            for (const node of added) {
+                if (node.matches('pre')) blocks.add(node);
+                if (node.childElementCount) node.querySelectorAll('pre').forEach(pre => blocks.add(pre));
+            }
+            for (const pre of blocks) addFoldButtonToCodeBlock(pre);
+        },
+    });
 
     // ==================== 表格优化逻辑 ====================
     // ---- 列宽模型：真机实测（chat.deepseek.com，14px，dpr 1.25）----
@@ -2837,7 +3016,10 @@
     //   <code> 是等宽字体且有 padding:2px 4px —— 用正文字体量会低估（实测「单元格内需写成 |」
     //   测出 106.6px，真实需要 118px，超过可用的 114.4px 就折行）。
     // 另需计入 letter-spacing（表头 0.02em）与 1.5px 亚像素余量。
-    function measureColumnNaturals(table, cols) {
+    function measureColumnNaturals(table, cols, body) {
+        // 仅智能铺满需要正文均宽；复用本轮测量，不再遍历 DOM。
+        const counts = body && new Array(cols).fill(0);
+        if (body) for (let i = 0; i < cols; i++) body[i] = 0;
         const ctx = getMeasureCtx();
         const cells = table.querySelectorAll('th,td');
         if (!ctx || !cells.length || !cols) return null;
@@ -2923,6 +3105,10 @@
                     const w = measureNode(cell) + 1.5;
                     if (span === 1) {
                         if (w > natural[col]) natural[col] = w;
+                        if (body && cell.tagName === 'TD') {
+                            body[col] += Math.min(w, TABLE_COL_COMFORT * 2);
+                            counts[col]++;
+                        }
                     } else {
                         // 跨列单元格的宽度无法归到单列：按实际跨的列数均摊，
                         // 作为每列的最低需求，避免整段宽度被错误记到第一列。
@@ -2935,6 +3121,7 @@
                 col += span;
             }
         }
+        if (body) for (let i = 0; i < cols; i++) body[i] /= counts[i] || 1;
         return natural;
     }
 
@@ -3013,12 +3200,13 @@
         }
 
         if (rest > 0 && fill) {
-            // 剩余空间**均分**，而不是按 natural 权重摊。
-            // 走到这里说明每列都已满足「单行放下」，富余只是观感；
-            // 按 nat 加权会把内容差异放大——长表头（nat=211、正文仅 42）那列会吃掉大部分富余，
-            // 实测 3 列表变成 [116, 603, 91]，中间一列空得离谱。均分后为 [218, 387, 204]。
-            const per = rest / cols;
-            for (let i = 0; i < cols; i++) widths[i] += per;
+            // 短字段先均分少量留白；正文均宽超过舒适宽时，逐渐把余量转向描述列。
+            // 无正文、全短列仍均分。连续过渡避免流式更新跨过阈值时列宽突跳。
+            const weights = widths.map((_, i) => Math.max(0, (opts.body?.[i] || 0) - TABLE_COL_COMFORT));
+            const total = weights.reduce((a, b) => a + b, 0);
+            const flexible = Math.max(0, rest - 16 * cols) * Math.min(1, total / TABLE_COL_MIN);
+            const per = (rest - flexible) / cols;
+            for (let i = 0; i < cols; i++) widths[i] += per + flexible * weights[i] / (total || 1);
             rest = 0;
         }
         return { widths, overflow: false, squeezed: false, rest };
@@ -3216,7 +3404,8 @@
             setTableScrollHost(table, false);
         } else {
             const budget = Math.max(0, avail - cellFixed * cols);
-            const natural = measureColumnNaturals(table, cols);
+            const body = tableFill === 'fill' ? [] : null;
+            const natural = measureColumnNaturals(table, cols, body);
             if (!natural) {
                 // 取不到度量环境（极端情况）：退回均分，保证表格可见且不溢出
                 const per = Math.max(1, (avail - cellFixed * cols) / cols);
@@ -3229,6 +3418,7 @@
                 return;
             }
             const plan = planColumnWidths(natural, cols, budget, {
+                body,
                 fill: tableFill === 'fill',
                 overflow: tableOverflow,
             });
@@ -3270,8 +3460,8 @@
 
         // 所有处理完成，显示表格
         table.style.opacity = '1';
-        // 表格宽度变了，导出按钮的跟随偏移需要重算
-        syncTableButtonPositions();
+        // 同一消息中后续表格的偏移也可能变化。
+        syncTableButtonPositions(table.closest('.ds-markdown') || document);
     }
 
     // 深拷贝表格并清洗脚本注入的内联样式/辅助节点，供各导出格式（PNG/CSV/MD）复用；
@@ -3281,6 +3471,7 @@
     function getCleanTableClone(table, opts) {
         const keepColGroup = !!(opts && opts.keepColGroup);
         const clone = table.cloneNode(true);
+        resetTableHead(clone.tHead);
         // 恢复默认可见性，并移除导出按钮容器与脚本注入标记
         clone.style.opacity = '1';
         const btns = clone.querySelector('.table-internal-buttons');
@@ -3415,8 +3606,41 @@
         return scaled;
     }
 
+    // 限制单张画布约 64 MiB RGBA，并留出浏览器单边长度余量。
+    function exportScale(node, requested) {
+        const rect = node.getBoundingClientRect();
+        const w = Math.ceil(rect.width), h = Math.ceil(rect.height);
+        if (!w || !h) throw new Error('无法测量图片尺寸');
+        const scale = Math.min(requested, 16384 / Math.max(w, h), Math.sqrt(16777216 / (w * h)));
+        if (scale < 0.5) throw new Error('图片过长，请分段导出');
+        if (scale < requested) showToast('图片较大，已自动降低导出倍率');
+        return scale;
+    }
+
+    // 下载和复制都只需要 Blob；编码完成后立即释放像素缓冲。
+    async function canvasToBlob(canvas, fallback = false) {
+        try {
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (blob || !fallback) return blob;
+            return await (await fetch(canvas.toDataURL('image/png'))).blob();
+        } finally {
+            canvas.width = canvas.height = 0;
+        }
+    }
+
+    function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 200);
+    }
+
+    let tablePngBusy = false;
     async function exportTableAsPNG(table) {
+        if (tablePngBusy) { showToast('正在生成表格图片，请稍后重试'); return; }
         if (!window.html2canvas) { alert('html2canvas 未加载'); return; }
+        tablePngBusy = true;
         let iframe = null;
         try {
             // 导出宽度：与页面所见 1:1（页面列宽来自脚本的 <colgroup>）；
@@ -3439,13 +3663,11 @@
 <html><head><meta charset="UTF-8"><style>${styles}</style></head>
 <body style="margin:16px;">${clone.outerHTML}</body></html>`;
 
-            document.body.appendChild(iframe);
-
-            // 等待 iframe 加载完成
             await new Promise((resolve, reject) => {
-                iframe.onload = resolve;
-                iframe.onerror = reject;
-                setTimeout(resolve, 3000); // 超时保护
+                const timer = setTimeout(() => reject(new Error('表格渲染环境加载超时')), 3000);
+                iframe.onload = () => { clearTimeout(timer); resolve(); };
+                iframe.onerror = () => { clearTimeout(timer); reject(new Error('表格加载失败')); };
+                document.body.appendChild(iframe);
             });
 
             const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
@@ -3459,7 +3681,7 @@
             const elemWidthCss = iframeTable.getBoundingClientRect().width;
 
             const canvas = await html2canvas(iframeTable, {
-                scale: 3,   // 提升 PNG 导出分辨率（v4.7.0）
+                scale: exportScale(iframeTable, 3),
                 backgroundColor: getExportCanvasBg(),   // 纸底跟随页面深浅（深色页面不再压在纯白底上）
                 logging: false,
             });
@@ -3467,38 +3689,14 @@
             // 按「导出图片圆角」开关决定是否把四角裁成透明圆角（白底保留在圆角内；须在 toBlob 之前完成）
             if (tableExportRounded) applyRoundedCorners(canvas, radiiCss, elemWidthCss);
 
-            // 导出
-            canvas.toBlob(blob => {
-                if (blob) {
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.download = `table_${Date.now()}.png`;
-                    a.href = url;
-                    a.click();
-                    setTimeout(() => URL.revokeObjectURL(url), 100);
-                } else {
-                    // toBlob 返回 null，回退 dataURL
-                    try {
-                        const dataUrl = canvas.toDataURL('image/png');
-                        fetch(dataUrl).then(r => r.blob()).then(blob => {
-                            const url = URL.createObjectURL(blob);
-                            const a = document.createElement('a');
-                            a.download = `table_${Date.now()}.png`;
-                            a.href = url;
-                            a.click();
-                            setTimeout(() => URL.revokeObjectURL(url), 100);
-                        }).catch(() => alert('导出PNG失败：无法生成图片数据'));
-                    } catch (_) {
-                        alert('导出PNG失败：canvas 被污染，无法导出');
-                    }
-                }
-            }, 'image/png');
-
+            const blob = await canvasToBlob(canvas, true);
+            downloadBlob(blob, `table_${Date.now()}.png`);
         } catch (e) {
             console.error('PNG导出异常:', e);
             alert('导出PNG失败：' + (e.message || '未知错误'));
         } finally {
-            if (iframe) setTimeout(() => iframe.remove(), 200);
+            tablePngBusy = false;
+            iframe?.remove();
         }
     }
 
@@ -3597,59 +3795,27 @@
         return css;
     }
 
+    // rows/cells 按表格语义覆盖多 tbody、混合 th/td、tfoot，不把内嵌表行当作外层行。
+    function tableTextRows(table, readCell) {
+        const clone = getCleanTableClone(table);
+        return Array.from(clone.rows, row => Array.from(row.cells, readCell)).filter(row => row.length);
+    }
+
     function exportTableAsCSV(table) {
-        const clone = getCleanTableClone(table);   // 基于清洗克隆，避免读取页面注入样式/按钮
-        const rows = [];
-        const thead = clone.querySelector('thead');
-        if (thead) thead.querySelectorAll('tr').forEach(tr => {
-            const rd = []; tr.querySelectorAll('th').forEach(th => rd.push(getCellText(th)));
-            if (rd.length) rows.push(rd);
-        });
-        const tbody = clone.querySelector('tbody');
-        if (tbody) tbody.querySelectorAll('tr').forEach(tr => {
-            const rd = []; tr.querySelectorAll('td').forEach(td => rd.push(getCellText(td)));
-            if (rd.length) rows.push(rd);
-        });
-        else clone.querySelectorAll('tr').forEach(tr => {
-            const rd = []; tr.querySelectorAll('td,th').forEach(c => rd.push(getCellText(c)));
-            if (rd.length) rows.push(rd);
-        });
+        const rows = tableTextRows(table, getCellText);
         if (!rows.length) { alert('无数据'); return; }
         const csv = rows.map(r => r.map(c => {
             if (c.includes(',') || c.includes('"') || c.includes('\n')) c = '"' + c.replace(/"/g,'""') + '"';
             return c;
         }).join(',')).join('\n');
         const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `table_${Date.now()}.csv`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 100);
+        downloadBlob(blob, `table_${Date.now()}.csv`);
     }
 
-    // 导出为 Markdown 表格并复制到剪贴板（📝）
     function exportTableAsMD(table) {
-        const clone = getCleanTableClone(table);
-        const rows = [];
-        const thead = clone.querySelector('thead');
-        if (thead) thead.querySelectorAll('tr').forEach(tr => {
-            const rd = []; tr.querySelectorAll('th').forEach(th => rd.push(getCellTextForMarkdown(th)));
-            if (rd.length) rows.push(rd);
-        });
-        // 有表头时追加分隔行
-        if (rows.length) rows.push(rows[0].map(() => '---'));
-        const tbody = clone.querySelector('tbody');
-        if (tbody) tbody.querySelectorAll('tr').forEach(tr => {
-            const rd = []; tr.querySelectorAll('td').forEach(td => rd.push(getCellTextForMarkdown(td)));
-            if (rd.length) rows.push(rd);
-        });
-        else clone.querySelectorAll('tr').forEach((tr, idx) => {
-            const rd = []; tr.querySelectorAll('td,th').forEach(c => rd.push(getCellTextForMarkdown(c)));
-            if (!rd.length) return;
-            if (idx === 0 && rows.length === 0) rows.push(rd.map(() => '---')); // 无表头：首行后补分隔
-            rows.push(rd);
-        });
+        const rows = tableTextRows(table, getCellTextForMarkdown);
         if (!rows.length) { alert('无数据'); return; }
+        rows.splice(1, 0, rows[0].map(() => '---'));
         const md = rows.map(r => '| ' + r.join(' | ') + ' |').join('\n');
         navigator.clipboard.writeText(md)
             .then(() => showToast('表格已复制为 Markdown'))
@@ -3686,6 +3852,101 @@
         return t;
     }
 
+    // 横向滚动壳会截获 sticky；只平移原表头，保留原列宽、横向裁剪和语义。
+    function resetTableHead(head) {
+        if (!head?.classList.contains('ds-follow-head')) return;
+        head.classList.remove('ds-follow-head');
+        head.style.removeProperty('--ds-head-y');
+    }
+
+    function positionTableHead(table, readingBottom) {
+        const head = table.tHead;
+        if (!head) return;
+        const list = table.closest('.ds-virtual-list')?.getBoundingClientRect();
+        const top = Math.max(list?.top ?? 0, window.visualViewport?.offsetTop ?? 0);
+        const room = Math.min(readingBottom, list?.bottom ?? Infinity) - top;
+        const rect = table.getBoundingClientRect();
+        if (rect.top >= top || rect.bottom <= top || rect.height <= room) return resetTableHead(head);
+        const height = head.getBoundingClientRect().height;
+        if (!height || room < height * 2) return resetTableHead(head);
+        // 触底时与最后一行一起退出，不跨到下一张表。
+        const offset = Math.min(top - rect.top, rect.height - height);
+        if (offset <= 0) return resetTableHead(head);
+        const y = offset + 'px';
+        if (head.style.getPropertyValue('--ds-head-y') !== y) head.style.setProperty('--ds-head-y', y);
+        if (!head.classList.contains('ds-follow-head')) head.classList.add('ds-follow-head');
+    }
+
+    // 只在滚动帧读取与视口相交的表格，绝对定位仍以所在消息为坐标系。
+    const visibleTables = new Set();
+    let tableIntersection = null;
+    let scrollController = null;
+    const trackedTables = new Set();
+    let visibleFrame = 0;
+    let composerBoundary = null;
+
+    function syncVisibleTables() {
+        if (!visibleTables.size || visibleFrame) return;
+        visibleFrame = requestAnimationFrame(() => {
+            visibleFrame = 0;
+            const bottom = getReadingBottom();
+            for (const table of visibleTables) {
+                positionTableHead(table, bottom);
+                const bc = _btnsOfTable.get(table);
+                if (bc?.isConnected) positionTableButtons(table, bc, bottom);
+            }
+        });
+    }
+
+    function getReadingBottom() {
+        const view = window.visualViewport;
+        const bottom = view ? view.offsetTop + view.height : window.innerHeight;
+        const rect = composerBoundary?.isConnected && composerBoundary.getBoundingClientRect();
+        return rect && rect.height && rect.top > 0 && rect.bottom > bottom / 2
+            ? Math.min(bottom, rect.top) : bottom;
+    }
+
+    function stopTableTracking() {
+        tableIntersection?.disconnect();
+        scrollController?.abort();
+        tableIntersection = scrollController = null;
+        cancelAnimationFrame(visibleFrame);
+        visibleFrame = 0;
+        trackedTables.clear();
+        visibleTables.clear();
+    }
+
+    function trackTable(table) {
+        if (!table.tHead && !_btnsOfTable.has(table)) return untrackTable(table);
+        if (trackedTables.has(table)) return;
+        if (!scrollController) {
+            scrollController = new AbortController();
+            const options = { capture: true, passive: true, signal: scrollController.signal };
+            window.addEventListener('scroll', syncVisibleTables, options);
+            window.visualViewport?.addEventListener('scroll', syncVisibleTables, options);
+            if (typeof IntersectionObserver !== 'undefined') {
+                tableIntersection = new IntersectionObserver(entries => {
+                    for (const { target, isIntersecting } of entries) {
+                        if (isIntersecting && trackedTables.has(target)) visibleTables.add(target);
+                        else { visibleTables.delete(target); resetTableHead(target.tHead); }
+                    }
+                    syncVisibleTables();
+                });
+            }
+        }
+        trackedTables.add(table);
+        if (tableIntersection) tableIntersection.observe(table);
+        else visibleTables.add(table);
+    }
+
+    function untrackTable(table) {
+        if (!trackedTables.delete(table)) return;
+        resetTableHead(table.tHead);
+        tableIntersection?.unobserve(table);
+        visibleTables.delete(table);
+        if (!trackedTables.size) stopTableTracking();
+    }
+
     // 按钮组挂在**消息体**上而不是 <table> 内：
     //   ① 表格有 overflow:hidden（圆角裁剪），放在表格内部的「外部」部分会被裁掉；
     //   ② absolute 相对表格定位只能贴表格边界内侧，做不到「表格右下角之外」。
@@ -3695,27 +3956,11 @@
     function addButtonsToTable(table) {
         if (!tableButtonsEnabled) return;
         const existing = _btnsOfTable.get(table);
-        if (existing && existing.isConnected) return;   // 已挂且仍在文档中
-        if (existing) existing.remove();
-
         const host = table.closest('.ds-markdown') || table.parentElement;
         if (!host) return;
-
-        // 热更新：旧实例已经挂过按钮，但新实例的 WeakMap 为空。
-        // 单表格消息可安全清理整组旧按钮后重建；多表格消息只清 table 内的旧按钮，
-        // 若消息体上已有足够的按钮组则直接复用，避免重复。
-        if (table.getAttribute('data-internal-buttons-added') === 'true') {
-            const tableCount = host.querySelectorAll('table').length;
-            if (tableCount <= 1) {
-                removeTableButtons(table);
-            } else if (host.querySelectorAll('.table-internal-buttons').length >= tableCount) {
-                table.removeAttribute('data-internal-buttons-added');
-                return;
-            } else {
-                const legacy = table.querySelector('.table-internal-buttons');
-                if (legacy) legacy.remove();
-            }
-        }
+        if (existing?.isConnected && existing.parentElement === host) return;
+        if (existing) disposeTableButtons(existing);
+        if (table.getAttribute('data-internal-buttons-added') === 'true') dedupeTableButtons(host);
 
         if (getComputedStyle(host).position === 'static') {
             // 记住原值：移除按钮后要还原，避免永久改掉消息体的定位上下文。
@@ -3728,6 +3973,7 @@
         table.setAttribute('data-internal-buttons-added', 'true');
         const bc = document.createElement('div');
         bc.className = 'table-internal-buttons';
+        const controller = new AbortController();
 
         // 导出按钮图标：内联 SVG data URI（与面板图标同源），不依赖远程图标服务。
         const TABLE_EXPORT_ICON_BODIES = {
@@ -3751,9 +3997,9 @@
             im.alt = '';
             im.draggable = false;
             im.src = tableExportIconUrl(icon);
-            im.addEventListener('error', showEmoji);
+            im.addEventListener('error', showEmoji, { signal: controller.signal });
             b.appendChild(im);
-            b.addEventListener('click', e => { e.stopPropagation(); onClick(); });
+            b.addEventListener('click', e => { e.stopPropagation(); onClick(); }, { signal: controller.signal });
             return b;
         };
 
@@ -3765,7 +4011,9 @@
         host.appendChild(bc);
         _btnsOfTable.set(table, bc);
         _tableOfBtns.set(bc, table);
-        bindTableButtonHover(table, bc);
+        bc.style.right = bc.style.bottom = 'auto';
+        trackTable(table);
+        bindTableButtonHover(table, bc, controller);
         positionTableButtons(table, bc);
     }
 
@@ -3773,29 +4021,29 @@
     // 鼠标穿过 12px 间隙时会瞬间丢失悬停 → 按钮消失、点不到。
     // 这里把「表格」与「按钮组（含其 padding 桥接区）」合并成一个悬停域，
     // 并用 140ms 延迟隐藏吸收短暂的指针越界。
-    function bindTableButtonHover(table, bc) {
+    function bindTableButtonHover(table, bc, controller) {
+        const { signal } = controller;
+        bc.disposeHover = () => {
+            if (signal.aborted) return;
+            controller.abort();
+            clearTimeout(hideTimer);
+            if (!table.tHead) untrackTable(table);
+        };
         let hideTimer = null;
         const show = () => { clearTimeout(hideTimer); bc.classList.add('is-visible'); };
         const hide = () => {
             clearTimeout(hideTimer);
             hideTimer = setTimeout(() => bc.classList.remove('is-visible'), 140);
         };
-        table.addEventListener('mouseenter', show);
-        table.addEventListener('mouseleave', hide);
-        bc.addEventListener('mouseenter', show);
-        bc.addEventListener('mouseleave', hide);
+        table.addEventListener('mouseenter', show, { signal });
+        table.addEventListener('mouseleave', hide, { signal });
+        bc.addEventListener('mouseenter', show, { signal });
+        bc.addEventListener('mouseleave', hide, { signal });
     }
 
-    // 位置：表格右下角之外。left 取 min(表格右边缘, 消息区宽度) ——
-    //   内容紧凑时贴表格右边缘；铺满时停在消息区边界（视觉上在消息区外）；
-    //   表格横向溢出时也不越过消息区，按钮始终可见。
-    function positionTableButtons(table, bc) {
+    function positionTableButtons(table, bc, readingBottom) {
         const host = bc.parentElement;
         if (!host || !table.isConnected) return;
-        // 只由 left/top 控制：若同时存在 right/bottom（旧样式或残留），absolute 元素会被拉伸，
-        // 实测 offsetHeight 从 112 变 629，按钮组位置全错。
-        bc.style.right = 'auto';
-        bc.style.bottom = 'auto';
         const tr = table.getBoundingClientRect();
         const mr = host.getBoundingClientRect();
         const hostW = host.clientWidth || mr.width;
@@ -3807,133 +4055,133 @@
         const maxLeft = Math.max(0, Math.min(hostW, viewportRight - mr.left - btnW));
         const left = Math.min(tr.right - mr.left, maxLeft);
         const h = bc.offsetHeight || 112;   // 3×32 + 2×8，未完成布局时兜底
-        bc.style.left = Math.round(left) + 'px';
-        bc.style.top = Math.round(tr.bottom - mr.top - h) + 'px';
+        const list = host.closest('.ds-virtual-list')?.getBoundingClientRect();
+        const top = Math.max(list?.top ?? 0, window.visualViewport?.offsetTop ?? 0);
+        const bottom = Math.min(readingBottom ?? getReadingBottom(), list?.bottom ?? Infinity) - 12;
+        // 短表保持原位；长表底部可见时归位，初入视口时不越过表格上沿。
+        const follow = tr.height > bottom - top && bottom - top >= h;
+        const y = follow ? Math.max(tr.top, Math.min(tr.bottom, bottom) - h) : tr.bottom - h;
+        const xPx = Math.round(left) + 'px';
+        const yPx = Math.round(y - mr.top) + 'px';
+        if (bc.style.left !== xPx) bc.style.left = xPx;
+        if (bc.style.top !== yPx) bc.style.top = yPx;
     }
 
     // 批量重排按钮位置（rAF 合帧）：表格宽/高变化、窗口 resize 后调用。
-    // 位置由 positionTableButtons 按几何计算，横向滚动时 left 已被 min 收敛到消息区边界，无需监听 scroll。
     let _btnSyncRaf = null;
-    function syncTableButtonPositions() {
+    const pendingButtonHosts = new Set();
+    function syncTableButtonPositions(host = document) {
+        syncVisibleTables();
+        if (!tableButtonsEnabled) return;
+        if (host === document) pendingButtonHosts.clear();
+        if (!pendingButtonHosts.has(document)) pendingButtonHosts.add(host);
         if (_btnSyncRaf) return;
         _btnSyncRaf = requestAnimationFrame(() => {
             _btnSyncRaf = null;
-            document.querySelectorAll('.table-internal-buttons').forEach(bc => {
-                const table = _tableOfBtns.get(bc);
-                if (table && table.isConnected) positionTableButtons(table, bc);
-            });
+            const bottom = getReadingBottom();
+            for (const root of pendingButtonHosts) {
+                root.querySelectorAll('.table-internal-buttons').forEach(bc => {
+                    const table = _tableOfBtns.get(bc);
+                    if (table?.isConnected) positionTableButtons(table, bc, bottom);
+                });
+            }
+            pendingButtonHosts.clear();
         });
     }
 
-    // 表格指纹追踪：记录每个表格的稳定计数，连续 2 次指纹不变即视为稳定
-    const _tableFingerprints = new WeakMap();  // table → { fp, count, firstSeen }
+    // DOM 变化直接使对应表格失效，不再以行数和文本长度推测是否发生变化。
+    // 弱集合只记录已处理状态；强引用仅保留到本轮刷新或节点移除。
+    const _tableFingerprints = new WeakSet();
+    const dirtyTables = new Set();
+    const TABLE_DEBOUNCE_MS = 200;
+    const TABLE_MAX_DELAY_MS = 800;
+    let tableIdleTimer = null;
+    let tableDeadlineTimer = null;
 
-    const STABLE_COUNT_NEEDED = 2;    // 连续稳定次数阈值
-    const MAX_WAIT_MS = 5000;         // 最长等待时间，超时强制应用
-    const TABLE_DEBOUNCE_MS = 200;    // Observer 批处理间隔
-
-    function getTableFingerprint(table) {
-        const rows = table.querySelectorAll('tr').length;
-        const cells = table.querySelectorAll('td,th').length;
-        return rows + ':' + cells;
+    function cancelTableTimers() {
+        clearTimeout(tableIdleTimer);
+        clearTimeout(tableDeadlineTimer);
+        tableIdleTimer = tableDeadlineTimer = null;
     }
 
-    // 结构指纹只能发现「新增行/单元格」，发现不了流式输出中最常见的「单元格文本变长」。
-    // 文本长度签名专门用于已 done 的表格：文本变化时重测列宽，但不重置结构稳定计数。
-    function getTableContentSignature(table) {
-        return String(table.textContent || '').length;
-    }
-
-    function processAllTables() {
-        let anyUnstable = false;
-        const now = Date.now();
-        ensureTableWidthObserver();   // 消息容器出现/被替换后重新绑定宽度监听
-
-        document.querySelectorAll('.ds-markdown').forEach(container => {
+    function layoutDirtyTables() {
+        cancelTableTimers();
+        if (!dirtyTables.size) return;
+        if (!_tableWidthProbe?.isConnected) ensureTableWidthObserver();
+        const batch = Array.from(dirtyTables);
+        dirtyTables.clear();
+        for (const table of batch) {
+            if (!table.isConnected) continue;
+            const container = table.closest('.ds-markdown');
+            if (!container) continue;
             container.style.overflowX = 'visible';
             container.style.maxWidth = '100%';
-            container.querySelectorAll('table').forEach(table => {
-                const fp = getTableFingerprint(table);
-                const state = _tableFingerprints.get(table);
-
-                if (!state) {
-                    // 首次见到：立即应用并标记完成
-                    _tableFingerprints.set(table, {
-                        fp,
-                        sig: getTableContentSignature(table),
-                        count: STABLE_COUNT_NEEDED,
-                        firstSeen: now,
-                        done: true,
-                    });
-                    applyTableStyles(table);
-                    addButtonsToTable(table);
-                    return;
-                }
-
-                if (state.done) {
-                    if (fp !== state.fp) {
-                        // 结构变了（流式输出新增行/列），重置重新等待
-                        state.fp = fp;
-                        state.count = 0;
-                        state.done = false;
-                        anyUnstable = true;
-                        return;
-                    }
-                    // 结构未变但文本变长（AI 流式填充单元格）：立即重测列宽。
-                    // 只更新签名、保持 done，避免每次文本增长都重新走「稳定等待」。
-                    const sig = getTableContentSignature(table);
-                    if (sig !== state.sig) {
-                        state.sig = sig;
-                        applyTableStyles(table);
-                    }
-                    return;
-                }
-
-                if (fp !== state.fp) {
-                    // 指纹变化：重置计数，重新等待稳定
-                    state.fp = fp;
-                    state.count = 0;
-                    anyUnstable = true;
-                    return;
-                }
-
-                // 指纹相同：增加稳定计数
-                state.count++;
-                const timedOut = (now - state.firstSeen) > MAX_WAIT_MS;
-                if (state.count >= STABLE_COUNT_NEEDED || timedOut) {
-                    // 达到稳定阈值或超时兜底：应用样式并标记完成
-                    state.count = STABLE_COUNT_NEEDED;
-                    state.done = true;
-                    state.sig = getTableContentSignature(table);
-                    if (timedOut) state.firstSeen = now;   // 重置计时，防止永久超时
-                    applyTableStyles(table);
-                    addButtonsToTable(table);
-                } else {
-                    anyUnstable = true;
-                }
-            });
-        });
-
-        if (anyUnstable) {
-            scheduleTableProcess();
+            applyTableStyles(table);
+            addButtonsToTable(table);
+            trackTable(table);
+            _tableFingerprints.add(table);
         }
     }
 
-    let _tableDebounceTimer = null;
-    function scheduleTableProcess() {
-        clearTimeout(_tableDebounceTimer);
-        _tableDebounceTimer = setTimeout(processAllTables, TABLE_DEBOUNCE_MS);
+    function queueTable(table) {
+        if (!table.isConnected || !table.closest('.ds-markdown')) return;
+        _tableFingerprints.delete(table);
+        dirtyTables.add(table);
+        clearTimeout(tableIdleTimer);
+        tableIdleTimer = setTimeout(layoutDirtyTables, TABLE_DEBOUNCE_MS);
+        // 流式输出可能长期没有静默窗口，首条变化设下的截止时间不能被后续变化推迟。
+        if (tableDeadlineTimer === null) {
+            tableDeadlineTimer = setTimeout(layoutDirtyTables, TABLE_MAX_DELAY_MS);
+        }
     }
 
-    // 可用宽度变了（宽屏切换 / 窗口缩放 / 浏览器缩放 / 侧栏收放）→ 所有表格必须按新宽度重算。
-    // 列宽与表宽都是**绝对 px 快照**（table.style.width + <colgroup> 逐列 px），一旦容器容量变化，
-    // 旧快照就会溢出。而指纹只含「行数:单元格数」，宽度变化不在指纹里 —— processAllTables 会对
-    // 已完成的表格直接 return。故这里先清掉 done 标记，让它们走「首次见到」分支立即重排。
-    // ⚠ 若只调 processAllTables 而不清指纹，等于什么都没做（resize 回调曾因此长期空转）。
+    function releaseTable(table) {
+        dirtyTables.delete(table);
+        _tableFingerprints.delete(table);
+        setTableScrollHost(table, false);
+        removeTableButtons(table);
+        untrackTable(table);
+    }
+
+    function collectTableMutation(m) {
+        if (m.type === 'characterData') {
+            const table = m.target.parentElement?.closest('table');
+            if (table) queueTable(table);
+            return;
+        }
+        if (m.type !== 'childList') return;
+        // 列宽落盘会替换 colgroup 或其子节点，不能把它们再当成新的内容。
+        if (m.target.nodeName === 'COLGROUP' || m.target.nodeName === 'COL') return;
+        const owner = m.target.closest('table');
+        let changed = false;
+        function visit(node, handle) {
+            if (node.nodeName === 'COLGROUP' || node.nodeName === 'COL') return;
+            changed = true;
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            if (node.matches('table')) handle(node);
+            if (node.childElementCount) node.querySelectorAll('table').forEach(handle);
+        }
+        for (const node of m.removedNodes) visit(node, releaseTable);
+        for (const node of m.addedNodes) visit(node, queueTable);
+        if (owner && changed) queueTable(owner);
+    }
+
+    // 全量路径仅在初始化和全局布局失效时使用；已排队的流式工作一并消化。
+    function processAllTables() {
+        ensureTableWidthObserver();
+        document.querySelectorAll('.ds-markdown table').forEach(table => {
+            if (!_tableFingerprints.has(table)) dirtyTables.add(table);
+        });
+        layoutDirtyTables();
+    }
+
+    // 列宽与表宽均为绝对 px 快照，可用宽度变化时清除已处理标记并立即重排。
     let _lastLayoutWidths = '';
+    let readingWidthPreview = false;
     function invalidateTableLayout(force) {
+        if (!force && readingWidthPreview) return;
         // 只按宽度签名去重：窗口高度变化 / 双触发（window.resize + ResizeObserver）时不重复测量。
-        // 结构变化仍由 processAllTables 的指纹负责，不在此处判断。
+        // 内容与结构变化由 collectTableMutation 独立处理，不受宽度去重影响。
         const widths = [...document.querySelectorAll('.ds-markdown')].map(m => m.clientWidth).join(',');
         if (!force && widths === _lastLayoutWidths) {
             syncTableButtonPositions();
@@ -3958,14 +4206,24 @@
         if (!md) return null;
         return md.closest('.ds-virtual-list-visible-items') || md.parentElement || md;
     }
+    function disconnectTableWidthObserver() {
+        clearTimeout(_tableWidthTimer);
+        _tableWidthTimer = null;
+        _tableWidthObserver?.disconnect();
+        _tableWidthProbe = null;
+    }
     function ensureTableWidthObserver() {
         if (typeof ResizeObserver === 'undefined') return;
         const el = getTableWidthProbeEl();
-        if (!el || el === _tableWidthProbe) return;
+        if (el === _tableWidthProbe) return;
+        disconnectTableWidthObserver();
+        if (!el) return;
         if (!_tableWidthObserver) {
             _tableWidthObserver = new ResizeObserver(entries => {
                 for (const entry of entries) {
-                    const w = entry.contentRect.width;
+                    if (entry.target !== _tableWidthProbe) continue;
+                    // 与首次测量统一使用边框盒，避免 padding / border 触发一次虚假失效。
+                    const w = entry.borderBoxSize?.[0]?.inlineSize ?? entry.target.getBoundingClientRect().width;
                     if (Math.abs(w - _lastTableWidth) < 1) continue;
                     _lastTableWidth = w;
                     clearTimeout(_tableWidthTimer);
@@ -3973,11 +4231,59 @@
                 }
             });
         }
-        _tableWidthObserver.disconnect();
-        _tableWidthObserver.observe(el);
+        _tableWidthObserver.observe(el, { box: 'border-box' });
         _tableWidthProbe = el;
         _lastTableWidth = el.getBoundingClientRect().width;
     }
+
+    runtime.register({
+        id: 'table',
+        init(signal) {
+            applyTableThemeClass(tableThemeMode);
+            applyTableHeadAlign(tableHeadAlign);
+            setTableButtonsAlways(tableButtonsAlways);
+            dedupeTableButtons();
+            processAllTables();
+            window.addEventListener('resize', () => {
+                clearTimeout(_tableWidthTimer);
+                _tableWidthTimer = setTimeout(() => invalidateTableLayout(), 100);
+            }, { signal });
+            window.visualViewport?.addEventListener('resize', syncVisibleTables, { signal });
+        },
+        onSettingsChange(has) {
+            if (has(STORAGE_TABLE_THEME_MODE)) applyTableThemeClass(tableThemeMode);
+            if (has(STORAGE_TABLE_HEAD_ALIGN)) applyTableHeadAlign(tableHeadAlign);
+            if (has(STORAGE_TABLE_BUTTONS_ALWAYS)) setTableButtonsAlways(tableButtonsAlways);
+            if (has(STORAGE_TABLE_BUTTONS_ENABLED)) toggleTableButtons(tableButtonsEnabled);
+            const layoutChanged = has(STORAGE_TABLE_WIDTH_ALGO, STORAGE_TABLE_FILL, STORAGE_TABLE_OVERFLOW);
+            if (layoutChanged) invalidateTableLayout(true);  // 算法变化，即使容器等宽也必须重算
+        },
+        onMutation({ records }) {
+            records.forEach(collectTableMutation);
+            // 不能依赖下次排版：切到空会话时可能没有新表格。
+            if (_tableWidthProbe && !_tableWidthProbe.isConnected) ensureTableWidthObserver();
+        },
+        onReadingWidthChange(phase) {
+            readingWidthPreview = phase === 'preview';
+            if (!readingWidthPreview) invalidateTableLayout();
+        },
+        onComposerResize(host) {
+            composerBoundary = host;
+            syncVisibleTables();
+        },
+        destroy() {
+            document.querySelectorAll('.ds-markdown table').forEach(releaseTable);
+            stopTableTracking();
+            composerBoundary = null;
+            readingWidthPreview = false;
+            cancelTableTimers();
+            disconnectTableWidthObserver();
+            dirtyTables.clear();
+            cancelAnimationFrame(_btnSyncRaf);
+            _btnSyncRaf = null;
+            pendingButtonHosts.clear();
+        },
+    });
 
     // ==================== AI思考区域自动折叠逻辑 ====================
     // v5.7.3 重写。旧实现的两个硬伤（均已实机复现）：
@@ -4104,14 +4410,14 @@
         document.addEventListener('click', onThinkClickCapture, true);
     }
 
-    function processAllThinkingSections() {
+    function processAllThinkingSections(contents = document.querySelectorAll('.ds-think-content')) {
         if (!autoCollapseThinking) return;
         bindThinkClickWatcher();
         // 同一条消息可能因流式输出产生多个 .ds-think-content，它们共享同一个标题栏；
         // 用 handled 去重，避免对同一标题栏点两次（第一次折叠、第二次又展开）。
         const handled = new Set();
         // 基于稳定的 .ds-think-content 类名定位「仍展开」的思考区域
-        document.querySelectorAll('.ds-think-content').forEach(thinkContent => {
+        contents.forEach(thinkContent => {
             // 排除代码块内的文本（避免脚本源码中的"已思考"文字误匹配）
             if (thinkContent.closest('pre, .md-code-block')) return;
             if (thinkContent.dataset.dsScriptCollapsed === 'true') return;
@@ -4120,6 +4426,49 @@
             if (collapseThinkingSection(titleBar, thinkContent)) handled.add(titleBar);
         });
     }
+
+    const pendingThoughts = new Set();
+    let thoughtTimer = null;
+    function queueThought(content) {
+        if (!content || content.closest('pre, .md-code-block')) return;
+        pendingThoughts.add(content);
+        if (thoughtTimer !== null) return;
+        thoughtTimer = setTimeout(() => {
+            thoughtTimer = null;
+            const batch = [...pendingThoughts].filter(node => node.isConnected);
+            pendingThoughts.clear();
+            if (batch.length) processAllThinkingSections(batch);
+        }, 150);
+    }
+
+    function stopThinking() {
+        clearTimeout(thoughtTimer);
+        thoughtTimer = null;
+        pendingThoughts.clear();
+        document.removeEventListener('click', onThinkClickCapture, true);
+        _thinkClickBound = false;
+    }
+    runtime.register({
+        id: 'thinking',
+        init() { cleanupThinkState(); reapplyThinkingSections(); },
+        onSettingsChange(has) {
+            if (has(STORAGE_SIMULATE_CLICK_THINKING)) cleanupThinkState();
+            if (has(STORAGE_AUTO_COLLAPSE_THINKING, STORAGE_SIMULATE_CLICK_THINKING)) reapplyThinkingSections();
+        },
+        onMutation({ records, added }) {
+            if (!autoCollapseThinking) return;
+            for (const record of records) {
+                const target = record.type === 'characterData' ? record.target.parentElement : record.target;
+                const bar = target?.closest(THINK_TITLE_SELECTOR);
+                if (bar && isThinkTitleBar(bar)) queueThought(findThinkContent(bar));
+            }
+            for (const node of added) {
+                if (node.matches('.ds-think-content')) queueThought(node);
+                if (node.childElementCount) node.querySelectorAll('.ds-think-content').forEach(queueThought);
+            }
+        },
+        destroy: stopThinking,
+    });
 
     // ==================== 对话文件夹管理（并入自独立脚本，folderManagerEnabled 关闭时完全不注入） ====================
     // 封装为独立子闭包 folderUnit，与原脚本最大兼容、不污染外层命名空间；不自持 observer，
@@ -4147,7 +4496,8 @@
             const m = (a.getAttribute('href') || '').match(/\/s\/([^/?#]+)/);
             return m ? m[1] : null;
         };
-        const folderNameOf = (fid) => (data.folders.find((x) => x.id === fid) || {}).name || '';
+        const linkSelector = 'a[href^="/a/chat/s/"]';
+        const nativeLinks = () => document.querySelectorAll(linkSelector);
         const nativeNodeFor = (sid) => document.querySelector(`a[href$="/s/${sid}"]`);
 
         const PALETTE = ['#7aa2ff', '#ff9e7a', '#7affb0', '#ffd27a', '#d27aff', '#7affe0', '#ff7ab0', '#a0ff7a'];
@@ -4295,7 +4645,7 @@
         let fCurrentMenuSid = null;   // 当前打开三点菜单所属的会话
         let lastMenuOpenAt = 0;       // 最近一次点击打开官方 ⋯ 菜单的时刻（capture click 记录）
         let lastRealMoveAt = 0;       // 最近一次真实指针位移时刻（捕获阶段记录）
-        document.addEventListener('pointermove', () => { lastRealMoveAt = Date.now(); }, { capture: true, passive: true });
+        function recordPointer() { lastRealMoveAt = Date.now(); }
         const isExpanded = (id) => data.expanded[id] !== false;   // 默认展开
         const toggleExpanded = (id) => { data.expanded[id] = !isExpanded(id); };
 
@@ -4341,6 +4691,7 @@
             const sc = findScrollContainer();
             if (!sc) return null;
             const head = [...sc.querySelectorAll('div')].find((d) => {
+                if ((d.textContent || '').trim() !== '置顶') return false;
                 const cs = getComputedStyle(d);
                 return cs.position === 'sticky' && d.clientHeight > 0 && d.clientHeight < 60
                     && (d.innerText || '').trim() === '置顶';
@@ -4414,7 +4765,7 @@
                 if (panel.style.paddingTop !== '22px') panel.style.paddingTop = '22px';         // 顶部让开原生悬浮「多选」按钮带
             }
             setCollapsedUI();   // 挂载后再应用折叠态（原在创建块调用时面板未入 DOM，getElementById 找不到 → no-op，导致刷新后 data.collapsed 不生效）
-            renderFolders();
+            return true; // 本轮重新挂载，交给调度器用同一份会话快照渲染
         }
 
         /* ---- 面板整体折叠态 UI（数据在 data.collapsed；纯 class 由 CSS 控制显示） ---- */
@@ -4429,18 +4780,16 @@
         /* ---- 归档可见性：已收进文件夹的会话从原生历史列表隐藏（避免点它时官方滚回原位） ----
            例外：「置顶」分组内的行不隐藏——置顶是用户的显式行为，若因归档进文件夹就整组消失，
            等于置顶功能被脚本静默废掉（实测：脚本开启时置顶会话容器高度归 0）。 */
-        const archivedIds = () => Object.keys(data.links);
-        function syncArchiveVisibility() {
-            const all = document.querySelectorAll('a[href^="/a/chat/s/"]');
-            const set = new Set(archivedIds());
+        function syncArchiveVisibility(all) {
+            const validFolders = new Set(data.folders.map(f => f.id));
             const pg = findPinnedGroup();
             all.forEach((a) => {
                 const sid = sessionIdOf(a);
                 const isPinned = !!(pg && pg.contains(a));
-                if (!isPinned && sid && set.has(sid)) {
-                    if (a.style.display !== 'none') a.style.display = 'none';
-                } else if (a.style.display === 'none') {
-                    a.style.display = '';
+                if (!isPinned && sid && Object.hasOwn(data.links, sid) && validFolders.has(data.links[sid])) {
+                    if (a.style.display !== 'none') { a.style.display = 'none'; a.dataset.dsArchived = '1'; }
+                } else if (a.dataset.dsArchived === '1') {
+                    a.style.display = ''; delete a.dataset.dsArchived;
                 }
             });
         }
@@ -4514,10 +4863,17 @@
         const ICON_FOLDER_CLOSED = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linejoin=\"round\"><path d=\"M3.2 6.2A1.7 1.7 0 0 1 4.9 4.5h4.6l2 2.2h7.6a1.7 1.7 0 0 1 1.7 1.7v9.6a1.7 1.7 0 0 1-1.7 1.7H4.9a1.7 1.7 0 0 1-1.7-1.7V6.2Z\"/></svg>";
         const ICON_FOLDER_OPEN = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 48 48\" fill=\"none\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M18.561296999999968 6.675137999999947 C20.10129699999993 6.675137999999947 21.214296999999988 6.655137999999965 22.263296999999966 6.95513799999992 C23.14329699999996 7.195137999999929 23.972296999999912 7.595137999999906 24.708296999999902 8.145137999999974 C25.586296999999945 8.78513799999996 26.2612969999999 9.675137999999947 27.21229699999992 10.885137999999984 L28.316296999999963 12.28513799999996 C28.489296999999965 12.505137999999988 28.578296999999907 12.625137999999993 28.64729699999998 12.695137999999929 C28.653296999999952 12.70513799999992 28.659296999999924 12.71513799999991 28.663296999999943 12.71513799999991 C28.67029699999989 12.71513799999991 28.67829699999993 12.71513799999991 28.68829699999992 12.71513799999991 C28.792296999999962 12.725137999999902 28.93529699999999 12.725137999999902 29.21629699999994 12.725137999999902 H31.78629699999999 C33.304296999999906 12.725137999999902 34.39429699999994 12.71513799999991 35.33429699999999 12.945137999999929 C37.98429699999997 13.605137999999897 40.054296999999906 15.675137999999947 40.71429699999999 18.325137999999924 C40.90429699999993 19.105137999999897 40.9342969999999 19.9751379999999 40.9342969999999 21.105137999999897 C41.88429699999995 22.145137999999974 42.544296999999915 23.44513799999993 42.784296999999924 24.865138 C42.96429699999999 25.885137999999984 42.824297 26.915137999999956 42.574297 28.005137999999874 C42.3142969999999 29.09513800000002 41.89429699999994 30.415137999999956 41.38429699999995 32.055138000000056 C40.604296999999974 34.515137999999865 40.114296999999965 36.155137999999965 39.17429699999991 37.44513799999993 C38.02429699999993 39.03513799999985 36.39429699999994 40.2251379999999 34.534296999999924 40.84513800000002 C33.614296999999965 41.155137999999965 32.62529699999993 41.265137999999865 31.412296999999967 41.305138000000056 C31.322296999999935 41.31513800000005 31.229296999999974 41.32513800000004 31.134296999999947 41.32513800000004 H29.179296999999906 C29.033296999999948 41.32513800000004 28.885296999999923 41.32513800000004 28.73429699999997 41.32513800000004 H19.135296999999923 C18.568296999999916 41.32513800000004 18.03229699999997 41.32513800000004 17.52529699999991 41.32513800000004 C16.134296999999947 41.31513800000005 14.95629699999995 41.29513799999984 13.955296999999973 41.21513799999991 C12.57729699999993 41.10513800000001 11.375296999999932 40.865138 10.266296999999895 40.305138000000056 C8.497297000000003 39.395137999999974 7.060296999999991 37.96513799999991 6.158296999999948 36.19513799999993 C5.593296999999893 35.08513800000003 5.356296999999927 33.88513799999998 5.243296999999984 32.505137999999874 C5.1332969999999705 31.145137999999974 5.134296999999947 29.46513799999991 5.134296999999947 27.365138 V17.675137999999947 C5.134296999999947 16.095137999999906 5.132296999999994 14.805137999999943 5.218296999999893 13.755137999999988 C5.305296999999996 12.685137999999938 5.492296999999894 11.70513799999992 5.9562969999999495 10.795137999999952 C6.680296999999996 9.375137999999993 7.835296999999969 8.225137999999902 9.256296999999904 7.495137999999997 C10.167296999999962 7.035137999999961 11.141296999999895 6.845137999999906 12.211296999999945 6.755137999999988 C13.260296999999923 6.675137999999947 14.554296999999906 6.675137999999947 16.134296999999947 6.675137999999947 H18.561296999999968 z M20.65729699999997 22.325138000000038 C17.73829699999999 22.325138000000038 16.777296999999976 22.35513800000001 16.002297 22.665137999999956 C15.240296999999941 22.96513799999991 14.56729699999994 23.45513799999992 14.04929699999991 24.09513800000002 C13.523296999999957 24.745137999999884 13.204296999999997 25.645137999999974 12.324297000000001 28.435137999999938 C11.695296999999982 30.425137999999947 11.260296999999923 31.805138000000056 11.023296999999957 32.88513799999998 C10.787296999999967 33.95513799999992 10.800297 34.505137999999874 10.89729699999998 34.88513799999998 C11.141296999999895 35.81513800000005 11.73429699999997 36.63513799999998 12.556296999999972 37.145137999999974 C12.884296999999947 37.35513800000001 13.406296999999995 37.525137999999856 14.496296999999913 37.62513799999999 C15.339296999999988 37.70513799999992 16.385296999999923 37.71513799999991 17.76829699999996 37.7251379999999 C18.181296999999972 37.7251379999999 18.622297000000003 37.7251379999999 19.094296999999983 37.7251379999999 H28.96029699999997 C31.627297 37.7251379999999 32.59429699999998 37.69513799999993 33.39429699999994 37.42513799999995 C34.544296999999915 37.04513799999984 35.544296999999915 36.31513800000005 36.26429699999994 35.33513800000003 C36.77429699999993 34.62513799999999 37.09429699999998 33.68513799999994 37.94429699999989 30.9751379999999 C38.48429699999997 29.275137999999856 38.854296999999974 28.10513800000001 39.0642969999999 27.185137999999938 C39.284296999999924 26.275137999999856 39.294296999999915 25.795137999999838 39.23429699999997 25.4751379999999 C39.08429699999999 24.615138 38.64429699999994 23.83513800000003 37.99429699999996 23.265137999999865 C37.98429699999997 23.255137999999874 37.97429699999998 23.245137999999884 37.954297 23.235137999999893 C37.74429699999996 23.045137999999838 37.49429699999996 22.885137999999984 37.23429699999997 22.745137999999884 C36.954297 22.60513800000001 36.49429699999996 22.46513799999991 35.554296999999906 22.395137999999974 C34.614296999999965 22.325138000000038 33.38429699999995 22.325138000000038 31.610296999999946 22.325138000000038 H20.65729699999997 z M16.134296999999947 10.27513799999997 C14.49429699999996 10.27513799999997 13.37329699999998 10.27513799999997 12.504296999999951 10.345137999999906 C11.657296999999971 10.415137999999956 11.210296999999969 10.545137999999952 10.891296999999895 10.70513799999992 C10.148296999999957 11.085137999999915 9.543296999999939 11.685137999999938 9.16429699999992 12.435137999999938 C9.002296999999999 12.755137999999988 8.875296999999932 13.195137999999929 8.806296999999972 14.045137999999952 C8.735296999999946 14.915137999999956 8.73429699999997 16.03513799999996 8.73429699999997 17.675137999999947 V27.84513800000002 C8.7852969999999 27.685137999999938 8.838296999999898 27.515137999999865 8.892296999999985 27.34513800000002 C9.67829699999993 24.865138 10.191296999999963 23.135137999999984 11.257296999999994 21.825138000000038 C12.16429699999992 20.70513799999992 13.340296999999964 19.845137999999906 14.675297 19.315137999999934 C16.24429699999996 18.69513799999993 18.048296999999934 18.7251379999999 20.65729699999997 18.7251379999999 H31.610296999999946 C33.33429699999999 18.7251379999999 34.72429699999998 18.7251379999999 35.83429699999999 18.805137999999943 C36.284296999999924 18.845137999999906 36.73429699999997 18.895137999999974 37.15429699999993 18.9751379999999 C36.75429699999995 17.7251379999999 35.74429699999996 16.76513799999998 34.454297 16.435137999999938 C34.054296999999906 16.335137999999915 33.52429699999993 16.325137999999924 31.78629699999999 16.325137999999924 H28.875296999999932 C28.51529699999992 16.325137999999924 28.103296999999998 16.305137999999943 27.70229699999993 16.19513799999993 C27.278296999999952 16.075137999999924 26.87929699999995 15.875137999999993 26.524296999999933 15.615138000000002 C26.07729699999993 15.295137999999952 25.746296999999913 14.845137999999906 25.485296999999946 14.515137999999979 L24.381296999999904 13.105137999999897 C23.305296999999996 11.735137999999893 22.965296999999964 11.325137999999924 22.576296999999954 11.045137999999952 C22.191296999999963 10.755137999999988 21.757296999999994 10.545137999999952 21.297296999999958 10.415137999999956 C20.833296999999902 10.295137999999952 20.30329699999993 10.27513799999997 18.561296999999968 10.27513799999997 H16.134296999999947 z\" fill=\"currentColor\"/></svg>";
 
-        function renderFolders() {
+        function renderFolders(links = nativeLinks()) {
             const list = document.querySelector('#dsFolderPanel .dsList');
             if (!list) return;
-            syncArchiveVisibility();
+            syncArchiveVisibility(links);
+            const bySession = new Map();
+            for (const link of links) bySession.set(sessionIdOf(link), link);
+            const byFolder = new Map();
+            for (const [sid, fid] of Object.entries(data.links)) {
+                if (!byFolder.has(fid)) byFolder.set(fid, []);
+                byFolder.get(fid).push(sid);
+            }
             list.innerHTML = '';
 
             // 树形：生成当前会话 on 状态快照
@@ -4525,7 +4881,7 @@
             { const h = location.pathname.match(/\/s\/([^/]+)/); if (h) currentOn.add(h[1]); }
 
             data.folders.forEach((f) => {
-                const sids = Object.keys(data.links).filter((k) => data.links[k] === f.id);
+                const sids = byFolder.get(f.id) || [];
 
                 // 文件夹树行
                 const row = document.createElement('div');
@@ -4559,15 +4915,19 @@
                     wrap.className = 'dsFoldBody';
                     wrap.dataset.folder = f.id;
                     for (const sid of sids) {
-                        const native = nativeNodeFor(sid);
+                        const native = bySession.get(sid);
                         if (!native) continue;
                         const on = currentOn.has(sid);
                         const cr = document.createElement('div');
                         cr.className = 'dsConvRow' + (on ? ' on' : '');
-                        cr.innerHTML = `<span class="dsConvBar"></span><span class="dsConvTitle"></span>`;
-                        const cvT = cr.querySelector('.dsConvTitle');
+                        const bar = document.createElement('span');
+                        bar.className = 'dsConvBar';
+                        const cvT = document.createElement('span');
+                        cvT.className = 'dsConvTitle';
+                        cr.appendChild(bar);
+                        cr.appendChild(cvT);
                         cvT.textContent = titleOf(native);
-                        bindTitleTip(cvT, titleOf(native));   // 自绘 tooltip（官方质感），仅标题溢出时触发
+                        bindTitleTip(cvT, cvT.textContent);
                         cr.addEventListener('click', (e) => {
                             if (currentOn.has(sid)) return; // 已是当前会话：避免触发原生重载/回滚
                             const n = nativeNodeFor(sid);
@@ -4579,7 +4939,7 @@
                         out.addEventListener('click', (ev) => {
                             ev.stopPropagation();
                             delete data.links[sid];
-                            saveData(); renderFolders();
+                            saveData(); resyncFolders();
                         });
                         cr.appendChild(out);
                         wrap.appendChild(cr);
@@ -4621,19 +4981,20 @@
         }
         function bindTitleTip(el, fullText) {
             el.addEventListener('mouseenter', () => {
-                const s = getComputedStyle(el);
-                // 官网会话 tooltip 也仅当标题溢出（被省略号截断）时显示
-                if (s.scrollWidth > s.clientWidth || s.textOverflow === 'ellipsis') {
+                if (el.scrollWidth > el.clientWidth) {
                     ensureConvTip().textContent = fullText;
                     positionConvTip(el);
                 }
             });
-            el.addEventListener('mousemove', () => { if (_dsConvTip && _dsConvTip.style.display !== 'none') positionConvTip(el); });
             el.addEventListener('mouseleave', hideConvTip);
         }
 
         /* ---- 树形与标签同步（共用）：数据改动后的重建入口 ---- */
-        function resyncFolders() { refreshTags(); renderFolders(); }
+        function resyncFolders() {
+            const links = nativeLinks();
+            refreshTags(links);
+            renderFolders(links);
+        }
 
         /* ---------- 文件夹操作 ---------- */
         function onCreateFolder() {
@@ -4647,43 +5008,44 @@
             const name = prompt('重命名文件夹：', f.name);
             if (name === null) return;
             const t = name.trim(); if (!t) return;
-            f.name = t; saveData(); renderFolders();
+            f.name = t; saveData(); resyncFolders();
         }
         function onDeleteFolder(f) {
             if (!confirm(`删除文件夹「${f.name}」？其中的对话会回到「全部对话」。`)) return;
             data.folders = data.folders.filter((x) => x.id !== f.id);
             for (const k of Object.keys(data.links)) if (data.links[k] === f.id) delete data.links[k];
             delete data.expanded[f.id];
-            saveData(); refreshTags(); renderFolders();
+            saveData(); resyncFolders();
         }
 
         /* ---------- 标签 / 标题 ---------- */
         function titleOf(a) {
-            const t = a.querySelector('div.c08e6e93');
-            return ((t ? t.textContent : a.textContent) || '').trim() || '未命名对话';
+            const label = a.querySelector('div.c08e6e93') || a;
+            const text = Array.from(label.childNodes, n => n.matches?.('.dsTag') ? '' : n.textContent).join('');
+            return text.trim() || '未命名对话';
         }
-        function refreshTags() {
+        function refreshTags(links) {
             const dark = isDark();
-            document.querySelectorAll('a[href^="/a/chat/s/"]').forEach((a) => {
+            const names = new Map(data.folders.map(f => [f.id, f.name]));
+            links.forEach((a) => {
                 const sid = sessionIdOf(a);
                 const fid = data.links[sid] || null;
                 const titleEl = a.querySelector('div.c08e6e93');
                 if (!titleEl) return;
                 const existing = titleEl.querySelector('.dsTag');
-                if (fid) {
-                    const name = folderNameOf(fid);
+                if (names.has(fid)) {
+                    const name = names.get(fid) || '';
+                    if (existing && existing.textContent === name && existing.dataset.fid === fid
+                        && existing.dataset.dark === String(dark)) return;
                     const c = folderColor(fid);
-                    if (!existing) {
-                        const tag = document.createElement('span');
-                        tag.className = 'dsTag'; tag.textContent = name;
-                        tag.style.background = c + '30';
-                        tag.style.color = dark ? c : shadeHex(c, -0.48);
-                        titleEl.appendChild(tag);
-                    } else if (existing.textContent !== name || existing.dataset.fid !== fid) {
-                        existing.textContent = name; existing.dataset.fid = fid;
-                        existing.style.background = c + '30';
-                        existing.style.color = dark ? c : shadeHex(c, -0.48);
-                    }
+                    const tag = existing || document.createElement('span');
+                    tag.className = 'dsTag';
+                    tag.textContent = name;
+                    tag.dataset.fid = fid;
+                    tag.dataset.dark = String(dark);
+                    tag.style.background = c + '30';
+                    tag.style.color = dark ? c : shadeHex(c, -0.48);
+                    if (!existing) titleEl.appendChild(tag);
                 } else if (existing) { existing.remove(); }
             });
         }
@@ -4695,12 +5057,12 @@
         // 记录当前打开菜单所属会话（关闭时不记录）。按下/点击三点按钮即视为打开官方菜单：
         // React portal 可复用浮层容器会在重现菜单时，若该项恰在指针正下方而指针没动，也会合成 mouseenter。
         // 这里分别记住「按下时刻」与「最近一次真实指针位移」，供 openOnHover 判定是否为“伪悬停”。
-        document.addEventListener('pointerdown', (e) => {
+        function rememberMenuTime(e) {
             if (!folderManagerEnabled) return;
             if (e.target.closest('#dsFolderPop, [data-ds-move]')) return;   // 我们自己的浮层/项不算打开官方菜单
             lastMenuOpenAt = Date.now();
-        }, true);
-        document.addEventListener('click', (e) => {
+        }
+        function rememberMenuSession(e) {
             if (!folderManagerEnabled) return;
             const btn = e.target.closest('[class*="ds-button"]');
             if (!btn) return;
@@ -4708,7 +5070,7 @@
             if (!link) return;
             const sid = sessionIdOf(link);
             if (sid) fCurrentMenuSid = sid;
-        }, true);
+        }
 
         function injectMoveToFolder(menu) {
             if (menu.querySelector('[data-ds-move]')) return;
@@ -4760,7 +5122,10 @@
         let dsPopupCloseTimer = null;
         function scheduleClosePopup() { clearTimeout(dsPopupCloseTimer); dsPopupCloseTimer = setTimeout(closeFolderPopup, 220); }
         function cancelClosePopup() { clearTimeout(dsPopupCloseTimer); dsPopupCloseTimer = null; }
+        let popupBindTimer = null;
         function closeFolderPopup() {
+            clearTimeout(popupBindTimer);
+            document.removeEventListener('click', closeFolderPopup);
             clearTimeout(dsPopupCloseTimer); dsPopupCloseTimer = null;
             const p = document.getElementById('dsFolderPop'); if (p) p.remove();
         }
@@ -4805,6 +5170,7 @@
                     if (name === null) return;
                     const t = name.trim(); if (!t) return;
                     fid = genId(); data.folders.push({ id: fid, name: t });
+                    data.links[sid] = fid;
                 } else if (fid === '__none__') {
                     delete data.links[sid];
                 } else {
@@ -4818,7 +5184,7 @@
                 closeFolderPopup();
                 resyncFolders();
             });
-            setTimeout(() => document.addEventListener('click', closeFolderPopup, { once: true }), 0);
+            popupBindTimer = setTimeout(() => document.addEventListener('click', closeFolderPopup, { once: true }), 0);
         }
         function injectMenus() {
             if (!folderManagerEnabled) return;
@@ -4832,18 +5198,57 @@
         /* ---------- 由外层驱动的刷新（取代原自持 observer；v0.9.2 导航守卫防自循环） ---------- */
         let folderPending = null;
         let folderLastSid = (location.pathname.match(/\/s\/([^/]+)/) || [])[1] || null;   // 高亮/重绘守卫
+        const menuSelector = '.ds-dropdown-menu[role="menu"]';
+        const nativeSelector = `${linkSelector}, ${menuSelector}, .ds-checkbox, .ds-scroll-area, aside, nav`;
+        const ownSelector = '#dsFolderPanel, #dsFolderPop, .dsTag, [data-ds-move]';
+        const currentSid = () => (location.pathname.match(/\/s\/([^/]+)/) || [])[1] || null;
+        let treeDirty = false;
+        function needsRefresh(m) {
+            if (!folderManagerEnabled) return false;
+            if (currentSid() !== folderLastSid) return true;
+            const host = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+            if (!host || host.closest(ownSelector)) return false;
+            if (host.closest(menuSelector)) return true;
+            if (host.closest('.ds-markdown, #ds-control-panel-overlay')) return false;
+            if (host.closest(linkSelector)) {
+                if (m.type !== 'characterData' && [...m.addedNodes, ...m.removedNodes].every(n => n.matches?.(ownSelector))) return false;
+                treeDirty = true;
+                return true;
+            }
+            if (m.type === 'characterData') return m.target.data.trim() === '置顶';
+            for (const node of [...m.addedNodes, ...m.removedNodes]) {
+                if (node.nodeType === 3) {
+                    if (node.textContent.trim() === '置顶') return true;
+                    continue;
+                }
+                if (node.nodeType !== 1) continue;
+                if (node.id === 'dsFolderPanel' && !node.isConnected) return true;
+                if (node.matches(ownSelector) || node.matches('.ds-markdown, #ds-control-panel-overlay')) continue;
+                if (node.matches(nativeSelector) || node.querySelector(nativeSelector)) {
+                    treeDirty = true;
+                    return true;
+                }
+                if (host.closest('aside, nav') || (!node.childElementCount && node.textContent.trim() === '置顶')) return true;
+            }
+            return false;
+        }
         function schedule() {
             if (!folderManagerEnabled) return;
             if (folderPending) return;
             folderPending = setTimeout(() => {
                 folderPending = null;
-                ensurePanel();
-                refreshTags();
+                const mounted = ensurePanel();
+                const links = nativeLinks();
+                refreshTags(links);
                 injectMenus();
-                // 导航切换后重绘树（仅当 url 会话变化才做，避免 observer 自激循环）
-                const cur = (location.pathname.match(/\/s\/([^/]+)/) || [])[1] || null;
-                if (cur !== folderLastSid) { folderLastSid = cur; renderFolders(); }
-                syncArchiveVisibility(); // 外部新增会话行也要按归档立即隐藏（仅改 display，不引循环）
+                const cur = currentSid();
+                if (mounted || treeDirty || cur !== folderLastSid) {
+                    folderLastSid = cur;
+                    treeDirty = false;
+                    renderFolders(links);
+                } else {
+                    syncArchiveVisibility(links);
+                }
                 syncSelectModeLock();    // 原生多选态下禁用文件夹树交互（模式互斥）
                 if (pinGroupCollapsible) applyPinCollapse();   // 重放「置顶」分组折叠态（React 重建会重置；仅开关开启时）
             }, 120);
@@ -4852,19 +5257,30 @@
 
         /* ---------- on / off（外层开关驱动） ---------- */
         function on() {
+            folderRuntimeEnabled = true;
+            document.addEventListener('pointermove', recordPointer, { capture: true, passive: true });
+            document.addEventListener('pointerdown', rememberMenuTime, true);
+            document.addEventListener('click', rememberMenuSession, true);
+            window.addEventListener('popstate', schedule);
             injectCss();
             applyTheme();
             if (pinGroupCollapsible) bindPinClick();   // 置顶折叠为 opt-in，仅开关开启时接管点击
             schedule();
         }
         function off() {
+            folderRuntimeEnabled = false;
+            document.removeEventListener('pointermove', recordPointer, true);
+            document.removeEventListener('pointerdown', rememberMenuTime, true);
+            document.removeEventListener('click', rememberMenuSession, true);
+            window.removeEventListener('popstate', schedule);
             cancelSchedule();
             resetPinCollapseUi();   // 解绑「置顶」折叠点击并还原被折叠隐藏的原生节点
             fCurrentMenuSid = null;
             closeFolderPopup();
             if (_dsConvTip) { _dsConvTip.remove(); _dsConvTip = null; }   // 清掉自绘 tooltip 残留节点
             // 复位归档隐藏：把 syncArchiveVisibility 藏起来的官方会话行全部还原（不越权动原生结构）
-            document.querySelectorAll('a[href^="/a/chat/s/"]').forEach((a) => { a.style.display = ''; });
+            document.querySelectorAll('a[data-ds-archived]').forEach(a => { a.style.display = ''; delete a.dataset.dsArchived; });
+            pinnedGroupEl = null;
             document.querySelectorAll('[data-ds-move]').forEach((el) => el.remove());
             document.querySelectorAll('.dsTag').forEach((el) => el.remove());
             const panel = document.getElementById('dsFolderPanel'); if (panel) panel.remove();
@@ -4874,7 +5290,16 @@
             ['--ds-text','--ds-sub','--ds-hover','--ds-active-bg','--ds-accent','--ds-divider','--ds-border']
                 .forEach((k) => rs.removeProperty(k));
         }
-        function refreshData() { data = loadData(); renderFolders(); refreshTags(); }
+        function refreshData() {
+            data = loadData();
+            pinGroupCollapsed = !!GM_getValue(STORAGE_PIN_COLLAPSED, false);
+            if (!folderManagerEnabled) return;
+            closeFolderPopup();
+            hideConvTip();
+            setCollapsedUI();
+            treeDirty = true;
+            schedule();
+        }
 
         /* 置顶折叠能力开关（由设置面板驱动）：开启则绑定点击并应用折叠态；关闭则解绑并还原被折叠节点。 */
         function setPinCollapsible(enabled) {
@@ -4883,16 +5308,36 @@
             else { resetPinCollapseUi(); }
         }
 
-        return { on, off, schedule, refreshData, setPinCollapsible, isDark };
+        return { on, off, schedule, needsRefresh, refreshData, setPinCollapsible, isDark };
     })();
 
-    // hold the ref so disabled switching can re-load stored folder list later
-    const folderEnabledChanged = (nowEnabled) => {
-        if (nowEnabled) { folderUnit.on(); showToast('对话文件夹管理已开启'); }
-        else { folderUnit.off(); showToast('对话文件夹管理已关闭'); }
-        // 子开关「置顶分组可折叠」的置灰态由 refreshPanelDeps() 即时重算；
-        // 不再「关面板 + 300ms 重开」——那会把导航打回第一页、并打断正在操作的输入焦点。
+    // 本页操作和跨标签同步共享同一启停路径。
+    const folderEnabledChanged = (nowEnabled, silent = false) => {
+        if (nowEnabled !== folderRuntimeEnabled) {
+            if (nowEnabled) folderUnit.on();
+            else folderUnit.off();
+        }
+        if (!silent) showToast(nowEnabled ? '对话文件夹管理已开启' : '对话文件夹管理已关闭');
     };
+
+    let folderRuntimeEnabled = false;
+    runtime.register({
+        id: 'folder',
+        init() { if (folderManagerEnabled) folderUnit.on(); },
+        onMutation({ records }) {
+            if (!folderManagerEnabled) return;
+            // needsRefresh 同时记录树的脏标记，不能在菜单变化处短路。
+            let refresh = false;
+            for (const record of records) if (folderUnit.needsRefresh(record)) refresh = true;
+            if (refresh) folderUnit.schedule();
+        },
+        onSettingsChange(has) {
+            if (has(STORAGE_FOLDER_MANAGER)) folderEnabledChanged(folderManagerEnabled, true);
+            if (has(STORAGE_PIN_COLLAPSIBLE)) folderUnit.setPinCollapsible(pinGroupCollapsible);
+            if (has(STORAGE_FOLDER_DATA, STORAGE_PIN_COLLAPSED)) folderUnit.refreshData();
+        },
+        destroy() { if (folderRuntimeEnabled) folderUnit.off(); },
+    });
 
     // ==================== 对话导出（Markdown / JSON） ====================
     // 对话 → Markdown / JSON 的完整导出链路。
@@ -6006,10 +6451,9 @@
 
         // 来源快照：只存**原始素材**（问题体 / 思考体 / 答案体的 HTML），与导出选项解耦，
         // 这样「包含思考过程」等选项在导出时才生效，不污染快照。
-        function snapshotSource(msgEl, role) {
+        function snapshotSource(msgEl, role, ai) {
             if (!msgEl) return null;
             if (role === 'assistant') {
-                const ai = resolveAiContent(msgEl);
                 if (!ai) return null;
                 let reasoningHTML = '';
                 try {
@@ -6024,21 +6468,23 @@
         }
 
         const sourceCache = new Map();   // key -> { key, role, src }
-        let orderList = [];              // 已发现的键，按对话顺序
+        const orderList = new Set(); // 插入顺序即对话顺序
         let scanDone = false;
 
-        const noteOrder = (keys) => { keys.forEach(k => { if (k && !orderList.includes(k)) orderList.push(k); }); };
-        const orderedKeys = () => orderList.filter(k => sourceCache.has(k));
+        const noteOrder = keys => keys.forEach(key => { if (key) orderList.add(key); });
+        const orderedKeys = () => [...orderList].filter(k => sourceCache.has(k));
 
         // 把当前 DOM 里的可见消息写入缓存（可见的重取，保证流式内容最新；已滚过的保留旧快照）
-        function rememberMessages() {
+        function rememberMessages(onMessage) {
             const list = msgsInDom();
             const keys = [];
             list.forEach((el, i) => {
                 const key = stableKeyOf(el, i);
-                const role = resolveAiContent(el) ? 'assistant' : 'user';
+                const ai = resolveAiContent(el);
+                const role = ai ? 'assistant' : 'user';
                 let src = null;
-                try { src = snapshotSource(el, role); } catch (e) { src = null; }
+                try { src = snapshotSource(el, role, ai); } catch (e) { src = null; }
+                if (onMessage) onMessage(el, key, !ai);
                 if (!src) return;
                 sourceCache.set(key, { key, role, src });
                 keys.push(key);
@@ -6117,7 +6563,7 @@
             if (!sc || maxScrollTop(sc) < 40) { scanDone = true; rememberMessages(); return true; }
             const original = sc.scrollTop;
             const step = Math.max(240, Math.floor(0.45 * sc.clientHeight));
-            orderList = [];                       // 按滚动顺序重建对话顺序
+            orderList.clear();                    // 按滚动顺序重建对话顺序
             showNotice('正在扫描整段对话，请稍候…');
             if (controlsEl) controlsEl.classList.add(CLS.SCANNING);
             document.body.classList.add(CLS.SCANNING);
@@ -6129,16 +6575,18 @@
                     if (!keys.length && pos >= maxScrollTop(sc)) break;
                     if (pos >= maxScrollTop(sc)) break;
                     const next = Math.min(maxScrollTop(sc), pos + step);
-                    if (next <= pos + 1) break;
+                    if (next <= pos + 1 || guard === 400) break;
                     pos = next;
+                }
+                if (pos + 1 < maxScrollTop(sc)) {
+                    showToast('对话过长，扫描尚未到底，已停止批量选择');
+                    return false;
                 }
                 // 再冲几次底部，确保末尾消息被渲染
                 for (let i = 0; i < 3; i++) await captureAt(sc, maxScrollTop(sc));
                 // 兜底：扫描期间始终没进过窗口的键，按稳定键排序后补到末尾。
                 // 注意不能就地比较「当前下标」——那等于不排序；必须交给 compareStableKeys。
-                const noted = new Set(orderList);
-                const rest = [...sourceCache.keys()].filter(k => !noted.has(k)).sort(compareStableKeys);
-                orderList.push(...rest);
+                noteOrder([...sourceCache.keys()].filter(k => !orderList.has(k)).sort(compareStableKeys));
                 scanDone = true;
                 return true;
             } finally {
@@ -6277,7 +6725,7 @@
         function resetSelectionCache() {
             selectedKeys.clear();
             sourceCache.clear();
-            orderList = [];
+            orderList.clear();
             scanDone = false;
         }
         function guardSessionChange() {
@@ -6314,7 +6762,7 @@
                     // 每次现算键：React 会重建节点，闭包里捕获的旧节点可能已脱离文档
                     const live = stableKeyOf(msgEl);
                     if (e.target.checked) selectedKeys.add(live); else selectedKeys.delete(live);
-                    applyHighlight(msgEl);
+                    applyHighlight(msgEl, live);
                     updateControls();
                 });
                 wrap.appendChild(cb);
@@ -6328,13 +6776,11 @@
         function syncCheckboxes() {
             if (!selectionActive) return;       // 已退出勾选态（含会话守卫触发）时不得再注入复选框
             if (guardSessionChange()) return;   // 切换对话后不再往新会话里画上一轮的勾选
-            rememberMessages();                 // 先刷新可见消息的来源快照（键驱动的前提）
-            const list = msgsInDom();
-            list.forEach((el, i) => {
-                const key = stableKeyOf(el, i);
-                attachCheckbox(el, !resolveAiContent(el), key);
+            // 同一次遍历复用稳定键与角色，避免非虚拟列表逐条回查整页消息。
+            rememberMessages((el, key, isUser) => {
+                attachCheckbox(el, isUser, key);
+                applyHighlight(el, key, isUser);
             });
-            list.forEach(applyHighlight);
         }
 
         function removeCheckboxes() {
@@ -6368,10 +6814,9 @@
             clear(msgEl);
             try { msgEl.querySelectorAll('.' + CLS.SELECTED).forEach(clear); } catch (e) { /* 忽略 */ }
         }
-        function applyHighlight(msgEl) {
+        function applyHighlight(msgEl, key, isUser = !resolveAiContent(msgEl)) {
             if (!msgEl) return;
-            const isUser = !resolveAiContent(msgEl);
-            const on = selectedKeys.has(stableKeyOf(msgEl));
+            const on = selectedKeys.has(key);
             try {
                 const cb = msgEl.querySelector('.' + CLS.CB);
                 if (cb) cb.checked = on;
@@ -6464,7 +6909,7 @@
         }
 
         async function selectAll() {
-            await ensureScanned();
+            if (!await ensureScanned()) return;
             const keys = orderedKeys();
             const willSelect = selectedKeys.size < keys.length;
             selectedKeys.clear();
@@ -6473,7 +6918,7 @@
             updateControls();
         }
         async function selectByRole(role) {
-            await ensureScanned();
+            if (!await ensureScanned()) return;
             selectedKeys.clear();
             orderedKeys().forEach(k => {
                 const rec = sourceCache.get(k);
@@ -6857,6 +7302,14 @@
         };
     })();
 
+    runtime.register({
+        id: 'markdown',
+        onSettingsChange(has) {
+            if (has(STORAGE_MD_EXPORT_ENABLED) && !mdExportEnabled) mdExportUnit.stopSelection();
+        },
+        destroy() { if (mdExportUnit.isSelecting()) mdExportUnit.stopSelection(); },
+    });
+
     // ==================== 代码块导出为图片 ====================
     // 把单个代码块渲染成「窗口卡片」样式的图片：背景 + 窗口 chrome + 代码体（可选行号）。
     //
@@ -6970,7 +7423,8 @@
             pre.style.maxHeight = '';
             pre.style.overflow = '';
             pre.style.display = '';
-            pre.classList.remove('ds-fold-preview');
+            pre.classList.remove('ds-fold-preview', 'ds-fold-hidden');
+            pre.style.removeProperty('--ds-fold-limit');
             delete pre.dataset.origMaxHeight;
             delete pre.dataset.origOverflow;
             delete pre.dataset.origDisplay;
@@ -7000,12 +7454,13 @@
             const map = {};
             if (!root || !root.querySelectorAll) return map;
             root.querySelectorAll('.token').forEach(el => {
-                const color = getComputedStyle(el).color;
-                if (!color) return;
+                let color;
                 String(el.className).split(/\s+/).forEach(c => {
                     if (!c || c === 'token' || RESERVED_KEYS.indexOf(c) >= 0) return;
                     if (!TOKEN_CLS_OK.test(c) || c in map) return;
-                    map[c] = color;
+                    // 同类型 token 只需首个有效颜色，避免每个词都读计算样式。
+                    color ??= getComputedStyle(el).color;
+                    if (color) map[c] = color;
                 });
             });
             return map;
@@ -7101,30 +7556,26 @@
 
             const iframe = document.createElement('iframe');
             iframe.style.cssText = 'position:fixed;left:-99999px;top:0;width:1400px;height:900px;border:0;';
-            iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${css}</style></head><body>${dom.outerHTML}</body></html>`;
-            document.body.appendChild(iframe);
+            iframe.srcdoc = '<!DOCTYPE html><html><head></head><body></body></html>';
             try {
-                await new Promise(resolve => { iframe.onload = resolve; setTimeout(resolve, 2000); });
+                await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error('渲染环境加载超时')), 2000);
+                    iframe.onload = () => { clearTimeout(timer); resolve(); };
+                    document.body.appendChild(iframe);
+                });
+                // 直接转移已净化的克隆树，不再将长代码序列化后重新解析。
                 const doc = iframe.contentDocument;
-                const node = doc && doc.querySelector('.ds-shot-root');
-                if (!node) throw new Error('渲染节点缺失');
-                return await window.html2canvas(node, { scale: opts.scale, backgroundColor: null, logging: false });
+                const style = doc.createElement('style');
+                style.textContent = css;
+                doc.head.appendChild(style);
+                const node = doc.body.appendChild(dom);
+                return await window.html2canvas(node, { scale: exportScale(node, opts.scale), backgroundColor: null, logging: false });
             } finally {
-                setTimeout(() => iframe.remove(), 120);
+                iframe.remove();
             }
         }
 
         // ---------- 输出 ----------
-        function canvasToBlob(canvas) {
-            return new Promise(res => canvas.toBlob(res, 'image/png'));
-        }
-        function downloadBlob(blob, filename) {
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url; a.download = filename;
-            document.body.appendChild(a); a.click(); a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 200);
-        }
         const canCopyImage = () => !!(navigator.clipboard && navigator.clipboard.write && window.ClipboardItem);
         function copyBlob(blob) {
             return navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
@@ -7138,10 +7589,10 @@
 
         // ---------- 弹窗 ----------
         let _activeModal = null;
-        let _busy = false;
 
         function closeDialog() {
             if (_activeModal) {
+                _activeModal.cancelPreview?.();
                 if (_activeModal._previewHost && _activeModal._previewHost.shadowRoot) _activeModal._previewHost.shadowRoot.innerHTML = '';
                 _activeModal.remove();
                 _activeModal = null;
@@ -7315,6 +7766,7 @@
 
             // ----- 预览（Shadow DOM 隔离，与导出共用同一套样式） -----
             let previewTimer = null;
+            modal.cancelPreview = () => clearTimeout(previewTimer);
             function refreshPreview() {
                 clearTimeout(previewTimer);
                 previewTimer = setTimeout(() => {
@@ -7352,6 +7804,7 @@
             }
 
             // ----- 导出动作 -----
+            let _busy = false;
             async function runExport(mode) {
                 if (_busy) return;
                 _busy = true;
@@ -7370,7 +7823,7 @@
                         downloadBlob(blob, makeFilename(lang));
                         showToast('图片已下载');
                     }
-                    closeDialog();
+                    if (_activeModal === modal) closeDialog();
                 } catch (err) {
                     console.error('[代码导图] 导出失败:', err);
                     showToast('导出失败：' + ((err && err.message) || '未知错误'));
@@ -7396,193 +7849,201 @@
         return { open: openDialog };
     })();
 
-    // ==================== 统一 DOM 监听（合并多个 observer，添加节流） ====================
-    let _domObserver = null;
-    function observeDOM() {
-        if (_domObserver) return;
-        _domObserver = new MutationObserver(mutations => {
-            let hasNewCodeBlocks = false;
-            let hasNewTables = false;
-            let hasNewThinking = false;
-            let folderNeedsRescan = false;   // 对话文件夹：出现新的会话链接/三点菜单时刷新
+    // ==================== 页面内设置入口（右下角悬浮按钮） ====================
+    // 位置与常见悬浮设置按钮一致：right 48 / bottom 25、38×38。
+    // 宽屏时按钮落在输入区右侧留白内；窄屏（输入区接近全宽）与输入区相交时自动移到其上方，
+    // 避免盖住发送按钮。入口与油猴菜单、扩展弹窗并列，互为补充。
+    const SETTINGS_FAB_SIZE = 38;
+    const SETTINGS_FAB_RIGHT = 48;
+    const SETTINGS_FAB_BOTTOM = 25;
+    let _settingsFabRaf = 0;
+    let _settingsFabSig = '';
 
-            for (const m of mutations) {
-                // 流式输出时单元格文本可能只触发 characterData，不产生 childList。
-                // 只关心表格 / 思考标题内的文本变化，避免代码高亮等高频更新引起无谓重排。
-                if (m.type === 'characterData') {
-                    const p = m.target.parentElement;
-                    if (p && p.closest('.ds-markdown table')) hasNewTables = true;
-                    // 「正在思考」→「已思考」是纯文本变化，不会产生 addedNodes；
-                    // 不在这里补一次扫描，思考结束后就永远不会折叠（实机复现）。
-                    if (!hasNewThinking && autoCollapseThinking && p && p.closest) {
-                        const bar = p.closest(THINK_TITLE_SELECTOR);
-                        if (bar && isThinkTitleBar(bar)) hasNewThinking = true;
-                    }
-                    continue;
-                }
-                if (m.type !== 'childList') continue;
-                // 表格内新增/删除任何节点都要重测；删除时 addedNodes 为空，
-                // 必须看 mutation 的 target（被修改子节点的父元素）。
-                if (!hasNewTables && m.target && m.target.nodeType === Node.ELEMENT_NODE
-                    && m.target.closest && m.target.closest('.ds-markdown table')) {
-                    hasNewTables = true;
-                }
-                // 表格被虚拟列表回收 / 消息重渲染：释放宿主类名与 maxWidth，避免残留样式污染复用容器。
-                // 只处理「整个 table 被移除」或「被移除子树内含 table」；table 内部节点删除交给上面的重排逻辑。
-                if (m.removedNodes && m.removedNodes.length) {
-                    for (const node of m.removedNodes) {
-                        if (node.nodeType !== Node.ELEMENT_NODE) continue;
-                        if (node.matches && node.matches('table')) {
-                            setTableScrollHost(node, false);
-                        } else if (node.querySelectorAll) {
-                            node.querySelectorAll('table').forEach(t => setTableScrollHost(t, false));
-                        }
-                    }
-                }
-                if (!m.addedNodes.length) continue;
-                for (const node of m.addedNodes) {
-                    // 流式输出也可能「追加一个新的文本节点」而不是修改旧 nodeValue；
-                    // 文本节点没有 matches/closest 元素方法，必须单独处理。
-                    if (node.nodeType === Node.TEXT_NODE) {
-                        const p = node.parentElement;
-                        if (p && p.closest('.ds-markdown table')) hasNewTables = true;
-                        continue;
-                    }
-                    if (node.nodeType !== Node.ELEMENT_NODE) continue;
-
-                    // 表格内新增任何元素（流式输出的文本包裹层）也要触发重测；
-                    // 仅靠下面「table/tr/td」匹配会漏掉 <span> 之类的包裹节点。
-                    if (!hasNewTables && node.closest && node.closest('.ds-markdown table')) hasNewTables = true;
-
-                    // 代码块检测
-                    if (!hasNewCodeBlocks) {
-                        if (node.matches && node.matches('pre')) { hasNewCodeBlocks = true; }
-                        else if (node.querySelectorAll) {
-                            if (node.querySelector('pre')) hasNewCodeBlocks = true;
-                            // 只查直接子级 pre，深度遍历留给具体处理
-                        }
-                    }
-
-                    // 表格检测（含增量行/列，防范流式输出中仅新增 tr/td/th 的情况）
-                    if (!hasNewTables) {
-                        if (node.matches && node.matches('table,tbody,thead,tfoot,tr,td,th,.ds-markdown')) hasNewTables = true;
-                        else if (node.querySelectorAll && (node.querySelector('table') || node.querySelector('.ds-markdown'))) hasNewTables = true;
-                    }
-
-                    // 思考区域检测（排除代码块内的文本）
-                    if (!hasNewThinking && autoCollapseThinking) {
-                        if (node.closest && node.closest('pre, .md-code-block')) continue;
-                        if (node.classList && node.classList.contains('ds-think-content')) {
-                            hasNewThinking = true;
-                        } else if (node.querySelectorAll && node.querySelector('.ds-think-content')) {
-                            hasNewThinking = true;
-                        }
-                    }
-
-                    // 对话文件夹：用于纠偏官网虚拟列表/菜单复用等不一定会 emit 匹配文件的情况，与原独立脚本一致、
-                    // 使用宽触发——任何 ELEMENT 新增都计划重扫。schedule 自带 120ms 节流，且 ensurePanel/refreshTags/
-                    // applyHiding/标签注入都是幂等操作（不产生新的 childList），面板自身的插入也只多触发一次自稳 tick，不会自循环。
-                    if (folderManagerEnabled && !folderNeedsRescan) folderNeedsRescan = true;
-                }
-            }
-
-            if (hasNewCodeBlocks) {
-                document.querySelectorAll('pre').forEach(pre => {
-                    if (!pre.hasAttribute(processedAttr)) addFoldButtonToCodeBlock(pre);
-                });
-            }
-            if (hasNewTables) scheduleTableProcess();
-            if (hasNewThinking) setTimeout(processAllThinkingSections, 150);
-            if (folderNeedsRescan) folderUnit.schedule();
-            // 输入区可能随 SPA 路由异步出现 / 重建：重算设置入口的避让位置（内部按签名去重）
-            scheduleSettingsFabPosition();
-        });
-        _domObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+    // 取最靠底部、面积最大的可见输入框作为定锚点（排除面板 / 弹窗内的输入控件）
+    const COMPOSER_SELECTOR = 'textarea, [contenteditable="true"], [role="textbox"]';
+    let composerInput = null;
+    let composerResize = null;
+    function findComposerInput() {
+        if (composerInput?.isConnected && composerInput.getClientRects().length) return composerInput;
+        const nodes = document.querySelectorAll(COMPOSER_SELECTOR);
+        let best = null;
+        let bestScore = -Infinity;
+        for (let i = 0; i < nodes.length; i++) {
+            const node = nodes[i];
+            if (node.closest('#ds-control-panel-overlay, #ds-settings-fab, .ds-md-modal')) continue;
+            const rect = node.getBoundingClientRect();
+            if (rect.width < 80 || rect.height < 20) continue;
+            if (rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
+            const style = window.getComputedStyle(node);
+            if (!style || style.display === 'none' || style.visibility === 'hidden') continue;
+            const score = (rect.bottom > window.innerHeight * 0.6 ? 10000 : 0)
+                + rect.bottom + Math.min(rect.width * rect.height, 100000) / 1000;
+            if (score > bestScore) { bestScore = score; best = node; }
+        }
+        return best;
     }
 
-    // ==================== 初始化 ====================
-    let folderRuntimeEnabled = false;
+    // 从输入框向上找到含操作按钮的输入区外壳（发送 / 深度思考等按钮所在容器）
+    function findComposerContainer(input) {
+        const inputRect = input.getBoundingClientRect();
+        let el = input.parentElement;
+        for (let depth = 0; el && el !== document.body && depth < 12; depth++, el = el.parentElement) {
+            const rect = el.getBoundingClientRect();
+            if (rect.height > window.innerHeight * 0.75) break;
+            if (rect.width + 1 < inputRect.width) continue;
+            if (el.querySelector('button, [role="button"]')) return el;
+        }
+        return input;
+    }
+
+    function positionSettingsFab() {
+        const input = findComposerInput();
+        composerInput = input;
+        const host = input && findComposerContainer(input);
+        if (typeof ResizeObserver !== 'undefined' && host !== composerResize?.host) {
+            composerResize?.disconnect();
+            composerResize = new ResizeObserver(scheduleSettingsFabPosition);
+            composerResize.host = host;
+            if (host) composerResize.observe(host);
+        }
+        runtime.dispatch('onComposerResize', host);
+        const fab = document.getElementById('ds-settings-fab');
+        if (!fab || fab.hidden) return;
+        const rect = host?.getBoundingClientRect();
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const sig = rect
+            ? [vw, vh, Math.round(rect.left), Math.round(rect.top), Math.round(rect.right), Math.round(rect.bottom)].join(':')
+            : [vw, vh, 'none'].join(':');
+        if (sig === _settingsFabSig) return;   // 位置未变：避免流式渲染期间反复写内联样式
+        _settingsFabSig = sig;
+        if (!rect) {
+            fab.style.removeProperty('right');
+            fab.style.removeProperty('bottom');
+            return;
+        }
+        const fabLeft = vw - SETTINGS_FAB_RIGHT - SETTINGS_FAB_SIZE;
+        const fabTop = vh - SETTINGS_FAB_BOTTOM - SETTINGS_FAB_SIZE;
+        const gap = 8;
+        const overlaps = fabLeft < rect.right + gap && fabLeft + SETTINGS_FAB_SIZE > rect.left - gap
+            && fabTop < rect.bottom + gap && fabTop + SETTINGS_FAB_SIZE > rect.top - gap;
+        if (!overlaps) {
+            // 默认位置（CSS 里的默认同位坐标）
+            fab.style.removeProperty('right');
+            fab.style.removeProperty('bottom');
+            return;
+        }
+        // 与输入区相交：贴到输入区上方，右缘对齐输入区
+        fab.style.right = Math.max(12, Math.round(vw - rect.right)) + 'px';
+        fab.style.bottom = Math.max(12, Math.round(vh - rect.top + 12)) + 'px';
+    }
+
+    function scheduleSettingsFabPosition() {
+        if (_settingsFabRaf) return;
+        _settingsFabRaf = requestAnimationFrame(() => {
+            _settingsFabRaf = 0;
+            positionSettingsFab();
+        });
+    }
+
+    function ensureSettingsFab() {
+        if (!document.body) return;
+        if (document.getElementById('ds-settings-fab')) return;
+        const fab = document.createElement('button');
+        fab.id = 'ds-settings-fab';
+        fab.className = 'ds-settings-fab';
+        fab.type = 'button';
+        fab.dataset.tooltip = '设置';
+        fab.setAttribute('aria-label', '设置');
+        fab.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
+            + '<path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61'
+            + ' l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41'
+            + ' h-3.84c-0.24,0-0.44,0.17-0.48,0.41L9.18,5.18C8.59,5.42,8.06,5.74,7.56,6.12L5.17,5.16C4.95,5.08,4.7,5.15,4.59,5.36L2.67,8.68'
+            + ' c-0.11,0.2-0.06,0.47,0.12,0.61l2.03,1.58C4.78,11.36,4.76,11.68,4.76,12s0.02,0.64,0.07,0.94l-2.03,1.58'
+            + ' c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.43,2.37'
+            + ' c0.04,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.48-0.41l0.43-2.37c0.59-0.24,1.12-0.56,1.62-0.94l2.39,0.96'
+            + ' c0.22,0.08,0.47,0.01,0.59-0.22l1.92-3.32C21.41,13.76,21.36,13.49,21.18,13.35L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6'
+            + ' s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"></path></svg>';
+        fab.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openControlPanel();
+        });
+        document.body.appendChild(fab);
+        scheduleSettingsFabPosition();
+    }
+
+    runtime.register({
+        id: 'launcher',
+        init(signal) {
+            ensureSettingsFab();
+            window.addEventListener('resize', scheduleSettingsFabPosition, { signal });
+            window.visualViewport?.addEventListener('resize', scheduleSettingsFabPosition, { signal });
+        },
+        onMutation({ added }) {
+            if ((composerInput && !composerInput.isConnected) || added.some(node =>
+                node.matches(COMPOSER_SELECTOR) || (node.childElementCount && node.querySelector(COMPOSER_SELECTOR)))) {
+                composerInput = null;
+                scheduleSettingsFabPosition();
+            }
+        },
+        destroy() {
+            composerResize?.disconnect();
+            composerResize = composerInput = null;
+            cancelAnimationFrame(_settingsFabRaf);
+            _settingsFabRaf = 0;
+        },
+    });
+
+    function observeDOM(signal) {
+        const observer = new MutationObserver(records => {
+            const added = [];
+            for (const record of records) {
+                if (record.type !== 'childList') continue;
+                for (const node of record.addedNodes) {
+                    if (node.nodeType === Node.ELEMENT_NODE && node.isConnected) added.push(node);
+                }
+            }
+            runtime.dispatch('onMutation', { records, added });
+        });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+    }
+
+    // 最后接入观察器，避免初始化本身触发增量任务。
+    runtime.register({
+        id: 'observer',
+        init(signal) {
+            observeDOM(signal);
+            document.addEventListener('ds-storage-error', () => {
+                queueMicrotask(() => showToast('设置未保存，请刷新后重试', 5000));
+            }, { signal });
+            document.addEventListener('ds-storage-changed', syncSettings, { signal });
+        },
+    });
 
     function init() {
-        applyTableThemeClass(tableThemeMode);
-        applyTableHeadAlign(tableHeadAlign);
-        applyWideScreen(wideScreen, { skipInvalidate: true });   // 后续 processAllTables 会统一首轮重排
-        setTableButtonsAlways(tableButtonsAlways);
-        applyCodeBlockBg(codeBgEnhance, codeBgLevel);
-        cleanupLegacyWrappers();
-        deduplicateButtons();
-        processAllExistingCodeBlocks();
-        processAllTables();
-        cleanupThinkState();        // 清掉旧版本残留的全局隐藏样式 / inline display:none
-        reapplyThinkingSections();  // 开 → 立即折叠；关 → 保持原样
-        if (folderManagerEnabled) {
-            folderUnit.on();
-            folderUnit.schedule();   // 页面加载即应用（不等会话链接出现前的首轮 DOM 变化）
-            folderRuntimeEnabled = true;
-        }
-        observeDOM();
-        ensureSettingsFab();   // 右下角设置入口（位置与常见悬浮设置按钮一致）
-
+        runtime.start();
         if (RUNTIME_CONFLICT) {
             setTimeout(() => showToast('检测到扩展版和油猴脚本版同时运行，请只保留一个，避免按钮重复。', 8000), 1200);
         }
-
-        // resize 节流处理表格：窗口尺寸变化同样会改变可用宽度，必须让表格重新落宽
-        window.addEventListener('resize', () => {
-            clearTimeout(window._resizeFix);
-            window._resizeFix = setTimeout(() => {
-                invalidateTableLayout();
-            }, 100);
-            scheduleSettingsFabPosition();
+        window.addEventListener('pagehide', event => {
+            // bfcache 的页面会原样恢复，保留对应的运行状态。
+            if (!event.persisted) runtime.stop();
         });
-        if (window.visualViewport) {
-            window.visualViewport.addEventListener('resize', scheduleSettingsFabPosition);
-        }
     }
 
     // ==================== 扩展环境：跨标签设置同步 ====================
     // gm-shim 监听 chrome.storage.onChanged 并派发该事件；userscript 不会触发，监听无副作用。
-    const NON_LAYOUT_SETTING_KEYS = new Set([
-        STORAGE_FOLDER_DATA,
-        STORAGE_PIN_COLLAPSED,
-        STORAGE_MD_EXPORT_PREFS,
-        STORAGE_CODE_IMAGE_PREFS,
-    ]);
-
-    function applyRuntimeSettings() {
-        applyTableThemeClass(tableThemeMode);
-        applyTableHeadAlign(tableHeadAlign);
-        applyWideScreen(wideScreen, { skipInvalidate: true });
-        setTableButtonsAlways(tableButtonsAlways);
-        applyCodeBlockBg(codeBgEnhance, codeBgLevel);
-        deduplicateButtons();
-        processAllExistingCodeBlocks();
-        applyCodeExportButtons(codeExportEnabled);
-        processAllTables();
-        reapplyThinkingSections();
-
-        if (folderManagerEnabled) {
-            folderUnit.on();
-            folderUnit.schedule();
-            folderRuntimeEnabled = true;
-        } else if (folderRuntimeEnabled) {
-            folderUnit.off();
-            folderRuntimeEnabled = false;
-        }
-
-        // 面板打开时重建，让控件显示最新值；openControlPanel 会保留当前分区。
-        if (document.getElementById('ds-control-panel-overlay')) {
-            openControlPanel();
-        }
+    function syncSettings(event) {
+        const keys = event.detail?.keys;
+        if (!Array.isArray(keys)) return;
+        const changed = new Set(keys.filter(key => settingReaders.has(key)
+            || key === STORAGE_FOLDER_DATA || key === STORAGE_PIN_COLLAPSED));
+        if (!changed.size) return;
+        loadSettings(changed);
+        runtime.dispatch('onSettingsChange', (...keys) => keys.some(key => changed.has(key)));
     }
-
-    document.addEventListener('ds-storage-changed', (event) => {
-        const keys = event.detail && Array.isArray(event.detail.keys) ? event.detail.keys : [];
-        const relevant = keys.some((key) => key.startsWith('deepseek_') && !NON_LAYOUT_SETTING_KEYS.has(key));
-        if (!relevant) return;
-        loadSettings();
-        applyRuntimeSettings();
-    });
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);

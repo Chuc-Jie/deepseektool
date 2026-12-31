@@ -13,10 +13,11 @@
  */
 
 import { build, context } from 'esbuild';
-import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { assemble, publish } from './assemble.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -29,10 +30,21 @@ const minify = process.argv.includes('--minify');
 const wrapUserscript = {
   name: 'wrap-userscript',
   setup(buildApi) {
+    let snapshot;
+    buildApi.onEnd(async result => {
+      if (result.errors.length) return;
+      await copyStatic(snapshot.source);
+      await publish(snapshot.source);
+    });
+    buildApi.onResolve({ filter: /deepseektool\.user\.js$/ }, () => ({
+      path: 'deepseektool.user.js', namespace: 'toolbox',
+    }));
     buildApi.onLoad({ filter: /deepseektool\.user\.js$/ }, async (args) => {
-      const source = await readFile(args.path, 'utf8');
+      snapshot = await assemble();
+      const { source, files } = snapshot;
       return {
-        contents: `export function runUserScript() {\n${source}\n}`,
+        contents: `export function runUserScript() {\nconst DS_EXTENSION_BUILD = true;\n${source}\n}`,
+        watchFiles: files.concat([...assets, 'icons/icon.svg'].map(file => path.join(__dirname, file))),
         loader: 'js',
         resolveDir: path.dirname(args.path),
       };
@@ -40,9 +52,22 @@ const wrapUserscript = {
   },
 };
 
-async function copyStatic() {
+const assets = ['manifest.json', 'popup.html', 'popup.css', 'popup.js'];
+
+// 独立脚本无需预构建。仅提取主题声明，将页面主题选择器映射到菜单的系统主题。
+function popupTheme(source) {
+  const block = source.split('/* @theme-start */')[1]?.split('/* @theme-end */')[0];
+  const rules = block?.match(/\{[^{}]*\}/g);
+  if (rules?.length !== 2 || !rules.every(rule => rule.includes('--dst-fg:'))) {
+    throw new Error('共享主题应包含浅色、深色两组 CSS 变量');
+  }
+  return `:root ${rules[0]}\n@media (prefers-color-scheme: dark) { :root ${rules[1]} }\n`;
+}
+
+async function copyStatic(source) {
+  await writeFile(path.join(dist, 'theme.css'), popupTheme(source));
   await mkdir(path.join(dist, 'icons'), { recursive: true });
-  for (const file of ['manifest.json', 'popup.html', 'popup.css', 'popup.js']) {
+  for (const file of assets) {
     await cp(path.join(__dirname, file), path.join(dist, file));
   }
 
@@ -69,13 +94,11 @@ const options = {
 if (watch) {
   await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });
-  await copyStatic();
   const ctx = await context(options);
   await ctx.watch();
   console.log('[DS Toolbox] watching extension sources...');
 } else {
   await rm(dist, { recursive: true, force: true });
   await build(options);
-  await copyStatic();
   console.log('[DS Toolbox] build complete ->', dist);
 }

@@ -80,13 +80,6 @@ jobs:
             echo "未找到 Release v${{ steps.version.outputs.current }}，准备发布"
           fi
 
-      - name: 打包源码
-        if: steps.check.outputs.changed == 'true'
-        run: |
-          VERSION=${{ steps.version.outputs.current }}
-          git archive --format=zip --output=deepseektool-v${VERSION}.zip HEAD
-          echo "打包完成: deepseektool-v${VERSION}.zip"
-
       - name: 构建并打包扩展
         if: inputs.dry_run || (steps.check.outputs.changed == 'true' && steps.extver.outputs.attach == 'true')
         run: |
@@ -140,7 +133,6 @@ jobs:
           body_path: release_body.md
           files: |
             deepseektool.user.js
-            deepseektool-v${{ steps.version.outputs.current }}.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

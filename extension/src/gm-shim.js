@@ -11,10 +11,15 @@
 
 const storageCache = Object.create(null);
 let storageLoaded = false;
+let restoring = false;
 
-/* 本标签页刚写入的键：用于忽略 chrome.storage.onChanged 的回环通知。
-   值为序列化后的内容，便于和 newValue 比较。 */
+// 同键快速连续写入时，区分已确认值和仍在等待回执的本地值。
+const confirmed = Object.create(null);
 const pendingLocalWrites = new Map();
+function update(cache, key, value) {
+  if (value === undefined) delete cache[key];
+  else cache[key] = value;
+}
 let storageSyncInstalled = false;
 
 function serialize(value) {
@@ -36,14 +41,17 @@ function installStorageSync() {
       const changedKeys = [];
       for (const [key, change] of Object.entries(changes)) {
         const next = change.newValue;
-        if (next === undefined) delete storageCache[key];
-        else storageCache[key] = next;
-
-        if (pendingLocalWrites.has(key)) {
-          const expected = pendingLocalWrites.get(key);
-          pendingLocalWrites.delete(key);
-          if (expected === serialize(next)) continue; // 本标签写入，不触发重载
+        update(confirmed, key, next);
+        const queue = pendingLocalWrites.get(key);
+        // onChanged 的实际落盘顺序比 Promise 回执可靠。已收到事件的写入不再二次确认。
+        const serialized = serialize(next);
+        const echo = queue?.find(item => !item.observed && item.serialized === serialized);
+        if (echo) {
+          echo.observed = true;
+          if (queue.at(-1) !== echo || serialize(storageCache[key]) === serialized) continue;
         }
+        if (serialize(storageCache[key]) === serialized) continue;
+        update(storageCache, key, next);
         changedKeys.push(key);
       }
 
@@ -63,6 +71,7 @@ export async function preloadStorage() {
   installStorageSync();
   try {
     const all = await chrome.storage.local.get(null);
+    Object.assign(confirmed, all);
     Object.assign(storageCache, all);
     storageLoaded = true;
     return true;
@@ -70,7 +79,6 @@ export async function preloadStorage() {
     // 存储不可用时不能让整个扩展停摆：业务脚本继续用默认值运行，
     // 本页内的 GM_setValue 仍会更新内存缓存，只是无法持久化。
     console.warn('[DS Toolbox] 读取存储失败，本次以默认设置运行:', err);
-    storageLoaded = true;
     return false;
   }
 }
@@ -81,18 +89,45 @@ export function GM_getValue(key, fallback) {
     : fallback;
 }
 
+function reportStorageError() {
+  document.dispatchEvent(new CustomEvent('ds-storage-error'));
+}
+
 export function GM_setValue(key, value) {
+  if (restoring) return;
+  if (!storageLoaded) {
+    // 读取失败时保留本页临时状态，绝不以默认值覆盖未知存储。
+    storageCache[key] = value;
+    reportStorageError();
+    return;
+  }
+  const queue = pendingLocalWrites.get(key) || [];
+  const item = { value, serialized: serialize(value) };
+  queue.push(item);
+  pendingLocalWrites.set(key, queue);
   storageCache[key] = value;
-  pendingLocalWrites.set(key, serialize(value));
-  // 与 GM_setValue 一样保持"写入即生效"的内存语义；落盘异步，失败只影响持久化。
-  try {
-    chrome.storage.local.set({ [key]: value }).catch((err) => {
-      pendingLocalWrites.delete(key);
-      console.warn('[DS Toolbox] 写入存储失败:', key, err);
-    });
-  } catch (err) {
+  const settle = failed => {
+    // 回执可能乱序，只按提交顺序推进已确认值；仍有后续写入时保留乐观缓存。
+    item.failed = failed;
+    while (queue.length && queue[0].failed !== undefined) {
+      const head = queue.shift();
+      if (!head.failed && !head.observed) update(confirmed, key, head.value);
+    }
+    if (queue.length) return;
     pendingLocalWrites.delete(key);
-    console.warn('[DS Toolbox] 写入存储失败:', key, err);
+    if (serialize(storageCache[key]) !== serialize(confirmed[key])) {
+      update(storageCache, key, confirmed[key]);
+      restoring = true;
+      try {
+        document.dispatchEvent(new CustomEvent('ds-storage-changed', { detail: { keys: [key] } }));
+      } finally { restoring = false; }
+      reportStorageError();
+    }
+  };
+  try {
+    chrome.storage.local.set({ [key]: value }).then(() => settle(false), () => settle(true));
+  } catch {
+    queueMicrotask(() => settle(true));
   }
 }
 

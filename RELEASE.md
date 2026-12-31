@@ -110,7 +110,7 @@ console.log([m,a,r,p,c,e].every(x=>x===m)?'✓ 6 处一致':'✗ 不一致');"
 |---|---|---|
 | 1 | 本地提交（含版本号与全部文档） | 按 Git 流程：代码改动先分支 → 实测 → `merge --ff-only`；纯文档可直提 master |
 | 2 | **推送到远程** | 由用户执行，AI 不 push |
-| 3 | GitHub Release | **自动**：`release.yml` 监听 master 上的 `deepseektool.user.js` 变更，读 `@version` 建 tag 与 Release（已存在则跳过）；`extension/manifest.json` 版本一致时，同时构建并挂上 `deepseektool-extension-v<版本>.zip`（不一致则告警且不带扩展包） |
+| 3 | GitHub Release | **自动**：`release.yml` 监听 master 上的 `deepseektool.user.js` 变更，读 `@version` 建 tag 与 Release（已存在则跳过）；`extension/manifest.json` 版本一致时，同时构建并挂上 `deepseektool-extension-v<版本>.zip`（不一致则告警且不带扩展包）。**资产清单只有两件：`deepseektool.user.js` + `deepseektool-extension-v<版本>.zip`**（v5.9.0 起不再用 `git archive` 打 `deepseektool-v<版本>.zip` 源码包；GitHub 会为每个 tag 自动提供 `Source code (zip)` / `Source code (tar.gz)`，内容等价，无需重复上传） |
 | 3b | 预演构建（可选） | `gh workflow run release.yml -f dry_run=true`：只跑 `npm ci && npm run build` + 打 zip 并作为 workflow artifact 上传，**不建 Release、不传资产** |
 | 4 | ScriptCat 发布页 | **手动**：运行 `scriptcat-update` 技能，填「脚本代码 / 详细说明 / 更新日志」三处，**绝不点「发布更新」** |
 | 5 | 更新日志字数 | ScriptCat 发布页的更新日志有 **≤500 字**限制，从 `CHANGELOG.md` 对应条目**精简**后填入 |

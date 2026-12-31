@@ -1,6 +1,8 @@
 # DeepSeek 功能增强工具箱 — 代码地图（MAP）
 
-> 依据 `deepseektool.user.js`（@version 5.9.0）实际代码整理，描述模块划分、数据流与运行时调度。
+> 依据 `deepseektool.user.js`（@version 5.10.0）实际代码整理，描述模块划分、数据流与运行时调度。
+
+当前开发入口为 `src/modules.json`，运行 `npm run build` 生成脚本与扩展。`core/lifecycle.js` 统一分发生命周期与设置变化，`core/observer.js` 分发增量变更。`ui/width-handles.js` 管理聊天区拖动，`features/table/follow.js` 协调长表表头与按钮。下文旧版调度细节仅供历史参考，以 `src/` 为准。
 
 ## 1. 载体与元信息（头部注释）
 
@@ -524,4 +526,3 @@ sequenceDiagram
     C->>U: canvasToBlob → downloadBlob(makeFilename) / copyBlob
     C->>C: closeDialog
 ```
-

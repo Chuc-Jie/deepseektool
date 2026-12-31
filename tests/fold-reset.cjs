@@ -1,0 +1,34 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {JSDOM} = require('jsdom');
+const dom = new JSDOM('<section><pre style="line-height:20px"></pre><pre style="line-height:20px"></pre></section>', {runScripts:'outside-only'});
+const {window} = dom;
+const {document} = window;
+Object.assign(window, {foldThreshold:3, previewLines:2, enablePreviewLines:true, codeExportEnabled:false, runtime:{register(){}}});
+for (const pre of document.querySelectorAll('pre')) pre.textContent = 'a\nb\nc\nd';
+const source = ['icons','index','reset'].map(name=>readFileSync(join(__dirname,'../src/features/code-fold',name+'.js'),'utf8')).join('\n');
+require('node:vm').runInContext(source, dom.getInternalVMContext());
+window.processAllExistingCodeBlocks();
+assert.equal(document.querySelector('pre').style.getPropertyValue('--ds-fold-limit'),'40px');
+window.foldThreshold = 10;
+for (let i=0;i<3;i++) window.reapplyFoldToAllCodeBlocks();
+for (const pre of document.querySelectorAll('pre')) {
+    assert.equal(pre.style.maxHeight,'');
+    assert.equal(pre.style.overflow,'');
+}
+assert.equal(document.querySelectorAll('.ds-fold-btn').length,2);
+assert.equal(document.querySelectorAll('.ds-fold-btn-wrapper').length,2);
+const stuck = document.querySelector('pre');
+stuck.style.cssText = 'line-height:22px;max-height:110px;overflow:hidden;display:block';
+Object.assign(stuck.dataset, {origDisplay:'block',origMaxHeight:'110px',origOverflow:'hidden'});
+stuck.textContent = Array.from({length:22}, (_,i)=>String(i)).join('\n');
+window.previewLines = 5;
+window.foldThreshold = 20;
+window.reapplyFoldToAllCodeBlocks();
+const click = () => stuck.previousElementSibling.querySelector('.ds-fold-btn').click();
+click();
+assert.equal(stuck.style.maxHeight, '');
+assert.notEqual(stuck.style.overflow, 'hidden');
+window.close();
+console.log('fold reset OK');
