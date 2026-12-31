@@ -11,14 +11,17 @@
   <main class="popup">
     <header class="identity">
       <img src="icons/icon.svg" alt="" width="32" height="32">
-      <div>
-        <h1>DeepSeek 工具箱</h1>
+      <div class="details">
+        <div class="title">
+          <h1>DeepSeek 工具箱</h1>
+          <span id="version">—</span>
+        </div>
         <p id="status" data-tone="busy" role="status" aria-live="polite" aria-busy="true">正在检测当前页面…</p>
       </div>
     </header>
 
     <a class="action primary" id="open-deepseek" hidden href="https://chat.deepseek.com/" target="_blank" rel="noopener noreferrer">
-      打开 DeepSeek 官方对话
+      打开 DeepSeek
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
     </a>
 
@@ -36,18 +39,18 @@
         </svg>
         导出对话
       </button>
-      <label id="reminder" hidden><input type="checkbox" id="notify-done">后台回复完成提醒</label>
     </section>
 
-    <footer>
-      <span class="privacy">
+    <section id="notifications" aria-label="通知" hidden>
+      <label id="reminder" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>
+          <path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0"/>
         </svg>
-        设置仅保存在本扩展
-      </span>
-      <span id="footer-version">扩展版本 <span id="version">—</span></span>
-    </footer>
+        后台回复完成提醒
+        <input type="checkbox" role="switch" id="notify-done" aria-describedby="reminder-note">
+      </label>
+      <p id="reminder-note" role="status"></p>
+    </section>
   </main>
   <script src="popup.js"></script>
 </body>

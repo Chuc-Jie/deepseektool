@@ -108,6 +108,7 @@ function createPopupView(doc) {
       status.dataset.tone = tone;
       status.setAttribute('aria-busy', String(tone === 'busy'));
       actions.hidden = !ready;
+      doc.getElementById('notifications').hidden = !ready;
       settings.disabled = download.disabled = !ready || busy;
     },
   };
@@ -130,7 +131,7 @@ function startPopup(service, view, close) {
         show('正在检测当前页面…');
         ready = await service.connect(refreshing, matched => { onDeepSeek = matched; });
         busy = false;
-        show(ready ? '已连接到当前对话页' : '请先打开 DeepSeek 对话页', ready ? 'ok' : 'warn');
+        show(ready ? '已在当前页面启用' : '当前页面不支持', ready ? 'ok' : 'warn');
       } else {
         show('正在处理…');
         await service.command(action, refreshing);
@@ -151,6 +152,7 @@ function startPopup(service, view, close) {
 async function bindReminder(api, doc) {
   if (!api?.permissions || !api.storage?.local) return;
   const box = doc.getElementById('notify-done');
+  const note = doc.getElementById('reminder-note');
   const permission = { permissions: ['notifications'] };
   const key = 'deepseek_notify_done';
   const state = await api.storage.local.get(key);
@@ -158,14 +160,15 @@ async function bindReminder(api, doc) {
   doc.getElementById('reminder').hidden = false;
   box.addEventListener('change', async () => {
     box.disabled = true;
+    note.textContent = '';
     const requested = box.checked;
     try {
       box.checked = requested && await api.permissions.request(permission);
       await api.storage.local.set({ [key]: box.checked });
-      if (requested && !box.checked) doc.getElementById('status').textContent = '未授权通知，提醒保持关闭';
+      if (requested && !box.checked) note.textContent = '未授权通知，提醒保持关闭';
     } catch {
       box.checked = !requested;
-      doc.getElementById('status').textContent = '提醒设置未保存，请重试';
+      note.textContent = '提醒设置未保存，请重试';
     } finally { box.disabled = false; }
   });
 }
