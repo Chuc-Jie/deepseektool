@@ -1,6 +1,6 @@
 # DeepSeek 功能增强工具箱 — 代码地图（MAP）
 
-> 依据 `deepseektool.user.js`（@version 5.10.0）实际代码整理，描述模块划分、数据流与运行时调度。
+> 依据 `deepseektool.user.js`（@version 5.11.0）实际代码整理，描述模块划分、数据流与运行时调度。
 
 当前开发入口为 `src/modules.json`，运行 `npm run build` 生成脚本与扩展。`core/lifecycle.js` 统一分发生命周期与设置变化，`core/observer.js` 分发增量变更。`ui/width-handles.js` 管理聊天区拖动，`features/table/follow.js` 协调长表表头与按钮。下文旧版调度细节仅供历史参考，以 `src/` 为准。
 
@@ -8,10 +8,10 @@
 
 | 项 | 值 | 说明 |
 | --- | --- | --- |
-| 运行载体 | Tampermonkey / ScriptCat userscript | 单 IIFE 主闭包 + `folderUnit` / `mdExportUnit` / `codeImageUnit` 三个可选子闭包 |
+| 运行载体 | 用户脚本 / Chrome MV3 | `src/modules.json` 顺序组装共享闭包，扩展通过 GM 适配层接入 |
 | `@match` | `chat.deepseek.com` / `www.deepseek.com` / `deepseek.com` | 仅 DeepSeek Web 注入 |
 | `@run-at` | `document-end` | 见第 4 节：`readyState==='loading'` 挂 DOMContentLoaded，否则立即 `init()` |
-| `@grant` | `GM_addStyle` / `GM_getValue` / `GM_setValue` / `GM_registerMenuCommand` | 无网络、无跨域 GM_xhr |
+| `@grant` | `GM_addStyle` / `GM_getValue` / `GM_setValue` / `GM_registerMenuCommand` / `GM_notification` | 无网络、无跨域 GM_xhr |
 | `@require` | `html2canvas@1.4.1` | 表格与代码块的 PNG 导出（启动不加载逻辑依赖） |
 | 状态载体 | `GM_getValue`/`GM_setValue`（每次写入即时持久化） | 设置与文件夹数据分离两键 |
 
@@ -25,6 +25,11 @@
 | `deepseek_fold_preview_lines` | `previewLines` / `enablePreviewLines` | 0 | 折叠后保留预览行数 |
 | `deepseek_table_buttons_enabled` | `tableButtonsEnabled` | true | 是否注入表格导出按钮 |
 | `deepseek_table_buttons_always` | `tableButtonsAlways` | false | 导出按钮恒显（`html.ds-export-always`） |
+| `deepseek_think_display_mode` | `thinkDisplayMode` | legacy | 兼容折叠 / preview 定高预览 / title 只显示标题 / native 跟随官网 |
+| `deepseek_think_preview_height` | `thinkPreviewHeight` | 200 | 预览窗口高度（80–500 px） |
+| `deepseek_think_preview_min` | `thinkPreviewMin` | 300 | 触发预览的高度阈值，0 始终预览 |
+| `deepseek_export_keep_cites` | `tableKeepCitations` | true | CSV / Markdown 保留引用角标与链接 |
+| `deepseek_notify_done` | `notifyOnDone` | false | 后台回复完成提醒 |
 | `deepseek_auto_collapse_thinking` | `autoCollapseThinking` | true | AI 思考过程自动折叠总开关 |
 | `deepseek_simulate_click_thinking` | `simulateClickThinking` | true | 模拟点击 vs CSS 直接折叠 |
 | `deepseek_table_theme_mode` | `tableThemeMode` | 'auto' | 表格配色：auto / dual |
@@ -59,7 +64,7 @@ flowchart LR
         Fold["代码块折叠<br/>addFoldButtonToCodeBlock"]
         CodeBg["代码块外观<br/>applyCodeBlockBg（html 类 + CSS 变量）"]
         Table["表格优化与导出<br/>applyTableStyles / 导出三格式"]
-        Think["AI 思考折叠<br/>展开态检测 + 模拟点击 / 定向 CSS"]
+        Think["AI 思考显示：兼容 / 预览 / 标题 / 官网"]
         Keys["Ctrl+Enter 快捷键<br/>capture keydown"]
     end
     subgraph Folder["folderUnit 子闭包（可选）"]
@@ -82,6 +87,9 @@ flowchart LR
     Observer --> Fold
     Observer --> Table
     Observer --> Think
+    Think --> Preview["thinkPreview：分片分组与滚动跟随"]
+    Table --> Zoom["只读表格放大层"]
+    Observer --> Reminder["后台回复完成提醒"]
     Observer --> Folder
     GM["GM 存储"] <--> Panel
     GM <--> FData
@@ -107,7 +115,7 @@ flowchart LR
 1. 套用静态开关：`applyTableThemeClass` / `applyWideScreen` / `setTableButtonsAlways` / `applyCodeBlockBg`（写 `html` 类）。
 2. 代码块：`cleanupLegacyWrappers()`（清旧 wrapper）→ `deduplicateButtons()` → `processAllExistingCodeBlocks()` 全量补按钮（含「导出 → 折叠」次序归一）。
 3. 表格：`processAllTables()` 全量处理既有表格。
-4. 思考：若开启 → `setupThinkContentHiding()`（注入预隐藏 style + 注册 capture click）+ `processAllThinkingSections()`。
+4. 思考：兼容模式沿用折叠开关，预览和标题模式交给 `thinkPreview`，官网模式不接管。
 5. 文件夹：若开启 → `folderUnit.on()` + `folderUnit.schedule()`（不等首轮 DOM 变化）。
 6. `observeDOM()`：注册 body 级 MutationObserver。
 7. `resize` 事件 → 100ms 节流 `processAllTables()`（配合表格 fixed 布局的视口宽联动）。
@@ -120,7 +128,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | 代码块 | 新增 `pre` / 含 `pre` | 逐 `pre` `addFoldButtonToCodeBlock`（`data-fold-processed` 幂等） | 同步 |
 | 表格 | 新增 `table,tbody,thead,tfoot,tr,td,th,.ds-markdown` | `scheduleTableProcess()` → `processAllTables` | 200ms 防抖 |
-| 思考 | 新增 `.ds-think-content`（排除 `pre,.md-code-block` 内） | `processAllThinkingSections` | 150ms 延时 |
+| 思考 | `.ds-think-content` 或标题变化 | 兼容模式重扫，预览与标题模式按消息更新 | 按模式调度 |
 | 文件夹 | `folderManagerEnabled` 时任意 ELEMENT 新增（宽触发） | `folderUnit.schedule()` | 120ms 节流 |
 
 防自循环：新增节点增量处理 + `data-*` 幂等标记；面板/标签自身的插入不会产生新的 childList 风暴（folder 注释：面板插入只多触发一次自稳 tick）。
@@ -141,6 +149,8 @@ flowchart LR
 - **主题隔离**：所有规则以 `body:not(.dark)` 限定，深色主题完全交还官网；分隔线仅使块高 +1px，无布局位移。
 
 ### 5.3 表格优化与导出
+
+- **表格放大**：`table/zoom.js` 创建可独立滚动的只读副本，不搬动原表；Esc 或点遮罩退出。CSV 和 Markdown 按 `tableKeepCitations` 清洗引用，PNG 始终隐藏角标。
 
 - **列宽模型 `planColumnWidths`（水填充）**：先用 `canvas.measureText` **逐节点**测量（文本节点按所在元素的字体、元素节点另加自身 padding/border），得到每列「单行自然宽度」。图片 / 视频 / Canvas / Iframe / SVG 取自身尺寸，`<br>` 与块级元素按最长行，colspan 按跨列均摊；三个必算项：**`letter-spacing`**（表头 0.02em，漏算差 0.07~0.16px 就折行）、**`<code>` 的等宽字体 + `padding:2px 4px`**（用正文字体量整段会低估：实测「单元格内需写成 |」测出 106.6 而真实需 118px）、**1.5px 亚像素余量**。分配三段落盘：**① max-min fair（二分水位 λ，使 Σmin(natural,λ) ≈ budget）** —— 短列拿满自己的内容宽度、长列共享同一水位，各列「压缩程度」一致、折行数接近，整表高度最小；实测 3 列表 nat≈[275,600,439]、预算 810 时，旧的「短列优先补满」给出 `[275,96,439]`（问题列每行折 7 行、整表 72 行高），改为二分水位后 `[270,270,270]`（整表 28 行高，降到 39%）；② 二分残差/需求小于预算时，把过窄列抬到 42px；③ 铺满模式把富余按列**均分**（不再按需求权重摊，避免长表头列吃掉大半宽度）。溢出容差 `1.08`：`Σ min(natural,96)` 超出预算 8% 以上才切横向滚动，否则在预算内均衡分配（实测 580 vs 572 的 8px 差异会导致「890px 紧凑」突跳成「1605px + 滚动条」）。滚动模式总宽再用 `TABLE_SCROLL_MAX_RATIO=1.35` 封顶：列宽先按 `min(240, max(natural,96))` 取宽，若内容总宽超过预算 1.35 倍则等比缩到该上限（不低于 42px），把宽屏开关的临界突变从约 600px 压到约 150px。常量置顶：`TABLE_CELL_FIXED=34`（兜底值；运行时优先读取首行 th/td 的 padding+border）、`TABLE_COL_MIN=42`、`TABLE_COL_COMFORT=96`、`TABLE_COL_MAX=240`、`TABLE_OVERFLOW_TOLERANCE=1.08`、`TABLE_SCROLL_MAX_RATIO=1.35`。
 - **落盘与控制 `applyTableStyles`**：列数取**所有行 colspan 总和的最大值**（不是只看首行）——异常行多出一格时，多出的列也参与分配，不会在 `fixed` 布局下拿到 0 宽、内容被 `overflow:hidden` 裁掉。列宽写进 `<colgroup><col>`（**`<col>` 的 width 在 `table-layout:fixed` 下按 border-box 计算，必须写「内容宽 + 单元格固定开销（运行时读取，兜底 34）」**，否则整表被浏览器等比放大）；`table.style.width` 由 JS 内联控制（CSS 的 `width:100%` 只是首帧兜底，**不能加 `!important`**，否则盖掉紧凑/滚动模式的 px）。均分模式写百分比 `<col>`，与旧版「td 百分比」视觉等价。
@@ -169,7 +179,9 @@ flowchart LR
   ⚠ 只设 `left/top`，**必须同时把 `right/bottom` 清成 auto**，否则 absolute 元素被双向拉伸（实测按钮组高度 112 → 629）。
 - **悬停域 `bindTableButtonHover`**：按钮在表格之外，`table:hover` 覆盖不到按钮区，鼠标穿过 12px 间隙时会丢失悬停 → 按钮消失。做法：把「表格 + 按钮组（其 `padding-left:12px` 即桥接区）」合并成一个悬停域，用 `is-visible` 类控制显隐，隐藏延迟 140ms 吸收指针短暂越界。
 
-### 5.4 AI 思考过程自动折叠（v5.7.3 重写）
+### 5.4 AI 思考显示
+
+`thinking/preview.js` 按同一标题归并分片，不裁剪回答。定高预览初始追随底部，上滚交还用户控制，回底恢复；只显示标题时隐藏正文。切换模式清理滚动监听和样式。以下为兼容模式：
 
 - **状态判据**：DeepSeek 折叠思考区时会卸载 `.ds-think-content` 正文节点，因此「存在正文节点 = 未折叠」。脚本只处理展开态，折叠后天然幂等，不再依赖 `data-thinking-collapsed` 这类易残留的标记。
 - **定位**：`findThinkTitleBar` 从正文向上、`findThinkContent` 从标题栏向上，均在最近的 `.ds-message` 处停止，避免跨消息误取；标题栏选择器为 `div[class*="_5ab5d64"]`，文本匹配 `已思考|正在思考|思考中|Thinking|Thought`。
@@ -195,11 +207,17 @@ flowchart LR
 
 ### 5.6 发送快捷键（Ctrl+Enter）
 
+输入法组字期间不拦截 Enter，避免确认候选词时误发。
+
 `document` capture `keydown`（`ctrlEnterEnabled` && 目标为 `TEXTAREA` && Enter）：
 
 - `Ctrl/Cmd+Enter` → `preventDefault+stopPropagation` 后派发**不带修饰**的 Enter（让官方按 Enter 发送语义处理），`_supressNextEnter` 吞掉自身派发的一次；
 - 纯 `Enter`（无修饰、非 Shift）→ `stopPropagation`（改为换行、不再发送）；
 - `Shift+Enter` → 不拦截（保持原生换行）。
+
+### 5.6.1 后台回复完成提醒
+
+`reply-reminder.js` 观察生成状态变化，默认关闭。回复完成时仅在后台标签页发固定文案，不传标题或正文。脚本调用 `GM_notification`，扩展从工具栏菜单按需申请 `notifications` 权限，由 `extension/notifications.js` 发送。
 
 ### 5.7 对话导出（`mdExportUnit` 子闭包，v5.0.0 新增 / v5.2.0 增 JSON）
 
@@ -442,7 +460,10 @@ sequenceDiagram
     P-->>O: 新增 pre / tr,td / .ds-think-content / 任意元素
     O->>M: 增量：补折叠按钮（同步）
     O->>M: scheduleTableProcess（200ms）→ 表格指纹稳定后应用样式+按钮
-    O->>M: processAllThinkingSections（150ms）
+    O->>M: 按显示模式更新思考区域
+    opt 提醒已开启且后台回复完成
+        M->>P: 请求固定文案的系统通知
+    end
     alt 文件夹开启
         O->>F: schedule（120ms）→ 重扫/重绘树
     end

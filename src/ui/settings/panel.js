@@ -183,7 +183,7 @@
 
         /* ===== 分区定义（控件工厂返回完整行式 .ds-setting-item） ===== */
         // 关于页版本：扩展发行线独立（manifest.version），userscript 仍显示脚本版本。
-        // 不硬编码扩展版本，避免每次发版漏改；userscript 环境读不到 chrome.runtime 时回退 5.10.0。
+        // 不硬编码扩展版本，避免每次发版漏改；userscript 环境读不到 chrome.runtime 时回退 5.11.0。
         const aboutVersion = (() => {
             if (isExtensionRuntime) {
                 try {
@@ -194,7 +194,7 @@
                     if (v) return v;
                 } catch (e) { /* 忽略：回退到脚本版本 */ }
             }
-            return '5.10.0';
+            return '5.11.0';
         })();
 
         function createExportAction(label, description, action, onClick) {
