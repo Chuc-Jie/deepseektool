@@ -11,7 +11,8 @@
 - `core/lifecycle.js` 提供 runtime.register；每个 id 唯一，按注册顺序初始化，反向销毁。init(signal) 的全局监听优先交给 signal；计时器、观察器在 destroy 中释放。同步钩子错误按功能记录，异步任务仍由功能处理。
 - `core/observer.js` 收集 records 与已连接的新增元素 added。功能按需实现 onMutation({ records, added }) 与 onSettingsChange(has)，勿在核心添加业务分支。
 - `features/` 中的表格、代码折叠、思考、文件夹、对话导出和代码图片导出按职责分文件。按需触发的导出不需要常驻监听。
-- `features/code-export/index.js` 组装 `codeImageUnit.open(preEl)`。调整卡片布局时修改 `render.js` 的 `buildShot`，预览与 PNG 共用该入口。先从原始节点采集高亮色，只在克隆上清除折叠样式。
+- 代码块工具栏通过 `onCodeImageExport(preEl)` 传递原始代码节点，由 `features/code-export/index.js` 打开弹窗。调整卡片布局时修改 `render.js` 的 `buildShot`，预览与 PNG 共用该入口。先从原始节点采集高亮色，只在克隆上清除折叠样式。
+- 对话导出由 `onConversationExport({ restart })` 触发。菜单传入 `false` 保留已有勾选，设置面板传入 `true` 开始新选择。`onClearConversationExportPrefs` 只清除记住的导出偏好。
 - `features/folder/index.js` 统一管理启停。文件夹数据通过 `store.js` 修改，原生侧栏适配放在 `sidebar.js`，刷新由 `scheduler.js` 合并调度。
 - `features/markdown/index.js` 组装对话导出，保留 `mdExportUnit` 入口。新增模块在 `modules.json` 里放到入口之前。记录缓存归 `records.js` 管理，选择状态归 `selection.js` 管理，确认导出时先复制选中键再退出选择。
 - `ui/` 包含样式、入口、设置与公共控件。各功能先注册，主入口最后启动观察器。

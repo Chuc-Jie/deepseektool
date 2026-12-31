@@ -23,9 +23,12 @@ Object.assign(w, {codeExportEnabled:true,codeImagePrefs:null,showToast(){},
     startTask: () => new Promise(resolve => tasks.push(resolve))});
 const run = source => vm.runInContext(source,dom.getInternalVMContext());
 const load = name => readFileSync(join(__dirname,'../src/features',name+'.js'),'utf8');
+run(readFileSync(join(__dirname, '../src/core/lifecycle.js'), 'utf8'));
 run(require('./feature-source.cjs')('code-export'));
+run('runtime.start()');
+const requestImage = () => run("runtime.dispatch('onCodeImageExport', document.querySelector('pre'))");
 const open = async () => {
-    run("codeImageUnit.open(document.querySelector('pre'))");
+    requestImage();
     rendering = Promise.withResolvers();
     d.querySelector('.ds-ci-btn.primary').click();
     const timer = setTimeout(() => rendering.reject(Error('未开始渲染')), 3000);
@@ -85,7 +88,7 @@ const open = async () => {
     const saved = Promise.withResolvers();
     w.saveSetting = (_, value) => { w.codeImagePrefs = value; saved.resolve(); };
     w.startTask = () => Promise.resolve({});
-    run("codeImageUnit.open(document.querySelector('pre'))");
+    requestImage();
     const dialog = d.querySelector('.ds-ci-modal');
     [...dialog.querySelectorAll('.ds-ci-seg-btn')].find(btn => btn.textContent === '深色底').click();
     const timeout = setTimeout(() => saved.reject(Error('预览未保存')), 3000);

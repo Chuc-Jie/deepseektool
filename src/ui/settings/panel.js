@@ -292,13 +292,11 @@
                 }, () => !mdExportEnabled),
                 createExportAction('选择内容并导出', '进入勾选模式：手动勾选想导出的消息，点「导出选中 (n)」后在弹窗里选择导出格式（Markdown / JSON），Markdown 再选内容模板', '开始选择', () => {
                     if (!mdExportEnabled) { showToast('请先开启「启用对话导出」'); return; }
-                    if (mdExportUnit.isSelecting()) mdExportUnit.stopSelection();
                     closeOverlay();          // 关掉设置面板，让位给勾选态
-                    mdExportUnit.beginExportFlow();
+                    runtime.dispatch('onConversationExport', { restart: true });
                 }),
                 createExportAction('已记住的导出偏好', '上次勾选「记住我的选择」后保存的内容选项与模板；清除后弹窗将回到默认值', '清除记忆', () => {
-                    mdExportUnit.clearPrefs();
-                    showToast('已清除记住的导出偏好');
+                    runtime.dispatch('onClearConversationExportPrefs');
                 }),
             ] },
             { key: 'thinking', icon: 'brain', label: 'AI 思考显示', sub: '预览、标题或原生显示', build: () => [

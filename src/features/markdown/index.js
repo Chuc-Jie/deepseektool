@@ -31,6 +31,14 @@
 
     runtime.register({
         id: 'markdown',
+        onConversationExport({ restart }) {
+            if (restart) mdExportUnit.stopSelection();
+            mdExportUnit.beginExportFlow();
+        },
+        onClearConversationExportPrefs() {
+            mdExportUnit.clearPrefs();
+            showToast('已清除记住的导出偏好');
+        },
         onSettingsReset() {
             mdExportUnit.clearPrefs();
             mdExportUnit.stopSelection();

@@ -157,7 +157,7 @@
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             if (!codeExportEnabled) return;
-            codeImageUnit.open(preEl);
+            runtime.dispatch('onCodeImageExport', preEl);
         });
         return btn;
     }

@@ -17,3 +17,8 @@
         const output = createCodeImageOutput(renderer);
         return createCodeImageDialog(source, theme, preferences, renderer, output);
     })();
+
+    runtime.register({
+        id: 'code-image',
+        onCodeImageExport: codeImageUnit.open,
+    });
