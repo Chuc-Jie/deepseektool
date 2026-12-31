@@ -43,9 +43,9 @@
 | `deepseek_wide_screen_width` | `wideScreenWidth` | 1000 | 宽屏宽度（px）：840–1320、步长 20；官方默认 840 即最小值端点 |
 | `deepseek_ctrl_enter` | `ctrlEnterEnabled` | false | Ctrl+Enter 发送快捷键 |
 | `deepseek_folder_manager_enabled` | `folderManagerEnabled` | false | 对话文件夹总开关（opt-in） |
-| `deepseek_folder_manager_data_v2` | `data`（folderUnit 内） | `{folders:[],links:{},expanded:{},collapsed:false}` | 文件夹/归属/树展开态/面板折叠态（独立键） |
+| `deepseek_folder_manager_data_v2` | `data`（folder/store.js） | `{folders:[],links:{},expanded:{},collapsed:false}` | 文件夹/归属/树展开态/面板折叠态（独立键） |
 | `deepseek_pin_group_collapsible` | `pinGroupCollapsible` | false | 原生「置顶」分组**折叠能力**开关（opt-in 子开关，依赖文件夹总开关） |
-| `deepseek_pin_group_collapsed` | `pinGroupCollapsed`（folderUnit 内） | false | 原生「置顶」分组**折叠态**（仅能力开关开启时生效/持久化） |
+| `deepseek_pin_group_collapsed` | `pinGroupCollapsed`（folder/pin.js） | false | 原生「置顶」分组**折叠态**（仅能力开关开启时生效/持久化） |
 | `deepseek_code_bg_enhance` | `codeBgEnhance` | true | 代码块背景加深总开关（`html.ds-code-bg`） |
 | `deepseek_code_bg_level` | `codeBgLevel` | 'light' | 加深强度档位：light / medium / strong（`ds-code-bg-1/2/3`） |
 | `deepseek_table_export_rounded` | `tableExportRounded` | true | PNG 导出表格四角圆角（`destination-in` 把四角裁成透明；关则直角矩形） |
@@ -129,7 +129,7 @@ flowchart LR
 | 代码块 | 新增 `pre` / 含 `pre` | 逐 `pre` `addFoldButtonToCodeBlock`（`data-fold-processed` 幂等） | 同步 |
 | 表格 | 新增 `table,tbody,thead,tfoot,tr,td,th,.ds-markdown` | `scheduleTableProcess()` → `processAllTables` | 200ms 防抖 |
 | 思考 | `.ds-think-content` 或标题变化 | 兼容模式重扫，预览与标题模式按消息更新 | 按模式调度 |
-| 文件夹 | `folderManagerEnabled` 时任意 ELEMENT 新增（宽触发） | `folderUnit.schedule()` | 120ms 节流 |
+| 文件夹 | 启用时筛选侧栏、会话、菜单与路由变更 | `folderUnit.schedule()` | 120ms 节流 |
 
 防自循环：新增节点增量处理 + `data-*` 幂等标记；面板/标签自身的插入不会产生新的 childList 风暴（folder 注释：面板插入只多触发一次自稳 tick）。
 
@@ -191,11 +191,23 @@ flowchart LR
 - **开关与清理**：`reapplyThinkingSections` 开 → 绑定点击监听、按模式准备样式并扫描；关 → 移除 CSS 模式样式、清除 `data-ds-script-collapsed` / inline display / 用户豁免。`init` 先 `cleanupThinkState()` 清掉旧版本残留的 `#ds-think-hide`、inline `display:none` 与旧标记。
 - **已知边界**：原生点击折叠后正文节点被卸载，「导出思考过程」需要在页面上先手动展开该条（导出弹窗已有提示）。关闭总开关不会自动展开已经由原生折叠的区域，但不会再自动折叠，用户点击标题即可展开。另外，向上滚动加载更早消息时官网虚拟列表自身会出现内容弹性跳动（实测关闭折叠后同样存在，幅度未见放大），**目前暂时没有办法解决**；面板已在「自动折叠思考区域」下方标注提示。
 
-### 5.5 对话文件夹管理（folderUnit 子闭包）
+### 5.5 对话文件夹管理（folderUnit）
 
-- **总开关**：控制面板开关 → `folderEnabledChanged(on|off)` → `folderUnit.on()/off()`；子开关「置顶分组可折叠」的置灰态由面板 `refreshPanelDeps()` 即时重算，**不再关闭并重开面板**（那会把导航打回第一页并打断输入焦点）。
+源码位于 `src/features/folder/`。`index.js` 组装各模块，注册生命周期并负责启停。
+
+| 文件 | 职责 |
+| --- | --- |
+| `store.js` | 读取和校验分组数据，处理增删改、归档、折叠和损坏数据保护 |
+| `sidebar.js` | 查找原生会话与置顶组，更新标签、归档可见性和多选状态 |
+| `tree.js` | 挂载面板，渲染文件夹树，处理操作与标题提示 |
+| `pin.js` | 保存置顶折叠态，绑定点击并还原原生节点 |
+| `menu.js` | 注入移动菜单，管理浮层、定时器和事件监听 |
+| `theme.js` | 按需注入和移除样式，管理颜色与主题变量 |
+| `scheduler.js` | 筛选 DOM 变更，合并刷新，同一批次复用会话链接 |
+
+- **总开关**：控制面板开关 → `saveSetting` → `onSettingsChange` → `folderUnit.on()/off()`；子开关「置顶分组可折叠」的置灰态由面板 `refreshPanelDeps()` 即时重算，**不再关闭并重开面板**（那会把导航打回第一页并打断输入焦点）。
 - **子开关**：`pinGroupCollapsible`（存储键 `deepseek_pin_group_collapsible`，默认 false）控制「置顶分组可折叠」能力；设置面板该行在总开关未开时置灰不可点。切换即时生效 → `folderUnit.setPinCollapsible(bool)`：开启则 `bindPinClick()` + `applyPinCollapse()`，关闭则 `resetPinCollapseUi()`。
-- **on**：注入主题 CSS 变量（浅/深随 `body.dark`）→ **若子开关开启**则绑定「置顶」折叠点击（`bindPinClick`）→ `ensurePanel`（面板插入「置顶」**分组容器**之后、整体随原生会话历史滚动；无置顶分组时兜底插列表最顶并临时补 22px 让开悬浮「多选」按钮）→ `renderFolders` + `refreshTags` + `injectMenus` + 归档隐藏已收会话（`syncArchiveVisibility`，置顶分组内的行豁免）。
+- **on**：注入主题 CSS 变量（优先读取页面 data-mode）→ **若子开关开启**则绑定「置顶」折叠点击（`bindPinClick`）→ `ensurePanel`（面板插入「置顶」**分组容器**之后、整体随原生会话历史滚动；无置顶分组时兜底插列表最顶并临时补 22px 让开悬浮「多选」按钮）→ `renderFolders` + `refreshTags` + `injectMenus` + 归档隐藏已收会话（`syncArchiveVisibility`，置顶分组内的行豁免）。
 - **面板锚点稳态判据（v4.9.2 修正）**：`ensurePanel` 的早退条件是**直接核对锚点**——有「置顶」分组时要求 `panel.previousElementSibling === pg`，无分组时要求 `panel === sc.firstChild`；不满足则走重挂迁移。旧判据「不在 pg 内即稳态」语义过宽，会让早期竞态被兜底挂到最顶的面板**永久卡在错误位置**。重挂逻辑带幂等保护（位置/`paddingTop` 确需变更时才动 DOM），避免无意义 mutation 触发 observer→schedule 自激循环。
 - **数据模型**：`{folders, links(sid→fid), expanded, collapsed}`；改动路径 `…→ saveData() → renderFolders()/resyncFolders()`。
 - **交互**：面板头点击整体折叠（`collapsed` 隐藏列表与「＋新建」）；树形就地展开；内嵌会话行点击跳官方会话（当前会话高亮，带自绘悬停 tooltip）；每行「移出」。
@@ -203,7 +215,7 @@ flowchart LR
 - **「置顶」分组折叠**（受子开关 `pinGroupCollapsible` 控制）：`findPinnedGroup` 定位原生「置顶」分组容器（缓存 `pinnedGroupEl`，`isConnected` 失效即重算；判据 = 容器内含 innerText 为「置顶」的 sticky 头）→ `findPinHeader` 取其中标题 → `applyPinCollapse` 加稳定类 `ds-pin-head` / 折叠类 `dsPinCollapsed`，并隐藏容器内除标题外的兄弟（被藏节点标 `data-ds-pin-hidden`，展开时只还原自己藏过的）；点击走 document 级捕获事件委托（不依赖官网 hash 类名），折叠态每轮 `schedule` 重放（抗 React 重建，仅子开关开启时）；状态存 `deepseek_pin_group_collapsed`，多选态下不响应。箭头经伪元素 `mask` 绘制（基础图形 = 下向 chevron `M3.5 6 8 10.5 12.5 6`），折叠态加 `dsPinCollapsed` 时 `rotate(-90deg)` 转为朝右——与「文件夹」头 `dsHeadCaret` 的图形、旋转角完全一致，语义统一为**展开 = ⌄、折叠 = ›**。
 - **多选互斥**：`syncSelectModeLock` 检测列表根内 `.ds-checkbox`（普通态 0 / 原生多选态 >0，为多选专属标记）→ 面板加 `dsSelectModeHidden`（`display:none`）整区隐藏，退出多选自动恢复。
 - **off（整体清理）**：`resetPinCollapseUi`（**无条件**解绑折叠点击 + 还原被折叠隐藏的原生节点与注入类名）、还原被归档隐藏的原生会话行、移除面板/标签/注入菜单项/临时样式/CSS 变量/自绘 tooltip；数据保留，再次开启可恢复。
-- **路由**：URL 会话变化才重绘树（防 observer 自激循环）；导航切换后 `folderUnit.schedule()` 由外层驱动。
+- **路由**：调度器在会话切换、重新挂载或树数据变化时重绘。仅菜单变化时保留原树节点。
 
 ### 5.6 发送快捷键（Ctrl+Enter）
 

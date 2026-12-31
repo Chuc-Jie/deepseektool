@@ -1,7 +1,5 @@
 // Run with jsdom on NODE_PATH. No browser profile, network or persistent storage.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 const { window } = new JSDOM('<html data-mode="light"><body></body></html>', { url: 'https://fixture.invalid/' });
@@ -14,16 +12,8 @@ const context = vm.createContext({ window, document, location: window.location, 
     STORAGE_FOLDER_DATA: 'folders', STORAGE_PIN_COLLAPSED: 'pin', folderManagerEnabled: true,
     GM_getValue: (k, fallback) => k === 'folders' ? JSON.stringify({ folders, links }) : fallback,
     GM_setValue: () => assert.fail('unexpected write') });
-// Expose private functions only inside this isolated VM; execute the actual module bodies.
-function load(name, marker, hooks) {
-    const source = fs.readFileSync(path.join(__dirname, '../src/features', name + '.js'), 'utf8');
-    assert.ok(source.includes(marker));
-    vm.runInContext(source.replace(marker, hooks + '\n' + marker), context, { filename: name + '.js' });
-}
 Object.assign(context, { MutationObserver: window.MutationObserver, clearTimeout, setTimeout });
 const chat = vm.runInContext(require('./markdown-source.cjs'), context);
-load('folder', 'return { on, off, schedule,', 'globalThis.folder = { renderFolders, refreshTags, nativeLinks, needsRefresh, data, dirty: () => treeDirty, bindTitleTip };');
-const { folder } = context;
 const tokens = Array.from({ length: count }, (_, i) => `msg${String(i).padStart(4, '0')}`);
 document.body.innerHTML = tokens.map((v,i) => `<div class="ds-message"><div class="${i%2 ? 'ds-markdown' : 'ds-collapsible-text'}">${v}</div></div>`).join('');
 const query = document.querySelectorAll.bind(document);
@@ -45,9 +35,23 @@ assert.deepEqual(md.md.match(/msg\d+/g), tokens);
 assert.equal(scans - scansBeforeExport, 2); // Markdown 和 JSON 各遍历一次
 chat.stopSelection();
 assert.equal(query('.ds-message input').length, 0);
-document.body.innerHTML = '<aside style="overflow-y:auto"><div id="dsFolderPanel"><div class="dsList"></div></div>' +
+document.body.innerHTML = '<aside style="overflow-y:auto">' +
     Object.keys(links).map(id => `<a href="/a/chat/s/${id}"><div class="c08e6e93">chat${id}</div></a>`).join('') + '</aside>';
-const items = folder.nativeLinks();
+const items = query('aside a');
+const timers = new Set();
+Object.assign(context, {
+    pinGroupCollapsible: false, STORAGE_FOLDER_MANAGER: 'enabled', STORAGE_PIN_COLLAPSIBLE: 'collapsible',
+    setTimeout(fn) { timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+});
+vm.runInContext(require('./folder-source.cjs'), context);
+const { feature } = context;
+function flush() {
+    assert.equal(timers.size, 1);
+    const [callback] = timers;
+    timers.clear();
+    callback();
+}
 const descriptor = Object.getOwnPropertyDescriptor(window.Element.prototype, 'innerHTML');
 let rowParses = 0;
 Object.defineProperty(window.Element.prototype, 'innerHTML', { ...descriptor, set(value) {
@@ -55,8 +59,8 @@ Object.defineProperty(window.Element.prototype, 'innerHTML', { ...descriptor, se
     descriptor.set.call(this, value);
 } });
 console.time('folder');
-folder.renderFolders(items);
-folder.refreshTags(items);
+feature.init();
+flush();
 console.timeEnd('folder');
 assert.equal(query('.dsConvRow').length, 1000);
 assert.equal(query('.dsTag').length, 1000);
@@ -64,28 +68,32 @@ assert.equal(query('[data-ds-archived]').length, 1000);
 assert.ok([...query('.dsCount')].every(node => node.textContent === '50'));
 assert.equal(query('.dsCount').length, folders.length);
 console.time('refresh');
-folder.refreshTags(items);
+const menu = document.createElement('div');
+menu.className = 'ds-dropdown-menu'; menu.setAttribute('role','menu');
+const firstRow = query('.dsConvRow')[0];
+feature.onMutation({ records: [{ target: menu }] });
+flush();
+assert.equal(query('.dsConvRow')[0], firstRow);
 console.timeEnd('refresh');
 console.time('rerender');
-folder.renderFolders(items);
+feature.onMutation({ records: [{ target: menu }, { target: items[1].firstChild, type: 'characterData' }] });
+flush();
+assert.notEqual(query('.dsConvRow')[0], firstRow);
 console.timeEnd('rerender');
 console.log({ rowParses });
 assert.equal(rowParses, 0);
 assert.equal(query('.dsConvTitle').length, 1000);
 assert.equal(query('.dsConvTitle')[0].textContent, 'chat0');
-folder.data.links['0'] = 'missing';
-folder.renderFolders(items);
-folder.refreshTags(items);
+links['0'] = 'missing';
+feature.onSettingsChange(key => key === 'folders');
+flush();
 assert.notEqual(items[0].style.display, 'none');
 assert.equal(items[0].querySelector('.dsTag'), null);
-assert.equal(folder.data.links['0'], 'missing');
+assert.equal(query('.dsConvRow').length, 999);
 const title = document.querySelector('.dsConvTitle');
 title.style.textOverflow = 'ellipsis';
 title.dispatchEvent(new window.MouseEvent('mouseenter'));
 assert.equal(document.querySelector('.dsFolderTip')?.style.display === 'block', false);
-const menu = document.createElement('div');
-menu.className = 'ds-dropdown-menu'; menu.setAttribute('role','menu');
-vm.runInContext('folderUnit.schedule = () => {}', context);
-context.feature.onMutation({records:[{target:menu}, {target: items[1].firstChild, type:'characterData'}]});
-assert.equal(folder.dirty(), true);
+feature.destroy();
+assert.equal(query('[data-ds-archived], .dsTag, #dsFolderPanel, #ds-folder-css').length, 0);
 window.close();

@@ -5000,11 +5000,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         destroy: stopThinking,
     });
 
-    // ==================== 对话文件夹管理（并入自独立脚本，folderManagerEnabled 关闭时完全不注入） ====================
-    // 封装为独立子闭包 folderUnit，与原脚本最大兼容、不污染外层命名空间；不自持 observer，
-    // 启停/持续扫描由外层统一开关与 observeDOM 驱动（见 init / observeDOM / openControlPanel）。
-    const folderUnit = (() => {
-
+    function createFolderStore() {
         /* ==================== 存储（沿用主脚本独立键 v2；v0.9.2 起数据结构含 expanded 展开态） ==================== */
         // 不能把损坏的存储当作首次使用：后续任意一次保存都可能覆盖原分组。
         const emptyData = () => ({ folders: [], links: {}, expanded: {}, collapsed: false });
@@ -5039,17 +5035,53 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             }
             GM_setValue(STORAGE_FOLDER_DATA, JSON.stringify(data));
         }
-        let pinGroupCollapsed = !!GM_getValue(STORAGE_PIN_COLLAPSED, false);   // 原生「置顶」分组折叠态
-
         const genId = () => 'f_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-        const sessionIdOf = (a) => {
-            const m = (a.getAttribute('href') || '').match(/\/s\/([^/?#]+)/);
-            return m ? m[1] : null;
-        };
-        const linkSelector = 'a[href^="/a/chat/s/"]';
-        const nativeLinks = () => document.querySelectorAll(linkSelector);
-        const nativeNodeFor = sid => Array.from(nativeLinks()).find(a => sessionIdOf(a) === sid);
+        const isExpanded = (id) => data.expanded[id] !== false;   // 默认展开
 
+        function create(name, sid) {
+            const id = genId();
+            data.folders.push({ id, name });
+            if (sid) data.links[sid] = id;
+            saveData();
+        }
+
+        function rename(folder, name) {
+            folder.name = name;
+            saveData();
+        }
+
+        function remove(id) {
+            data.folders = data.folders.filter(folder => folder.id !== id);
+            for (const sid of Object.keys(data.links)) {
+                if (data.links[sid] === id) delete data.links[sid];
+            }
+            delete data.expanded[id];
+            saveData();
+        }
+
+        function move(sid, id) {
+            if (id === null) delete data.links[sid];
+            else data.links[sid] = id;
+            saveData();
+        }
+
+        function toggleExpanded(id) {
+            data.expanded[id] = !isExpanded(id);
+            saveData();
+        }
+
+        return {
+            get folders() { return data.folders; },
+            get links() { return data.links; },
+            get collapsed() { return data.collapsed; },
+            reload() { data = loadData(); },
+            toggleCollapsed() { data.collapsed = !data.collapsed; saveData(); },
+            expandPanel() { data.collapsed = false; },
+            isExpanded, toggleExpanded, create, rename, remove, move,
+        };
+    }
+
+    function createFolderTheme() {
         const PALETTE = ['#7aa2ff', '#ff9e7a', '#7affb0', '#ffd27a', '#d27aff', '#7affe0', '#ff7ab0', '#a0ff7a'];
         const folderColor = (id) => {
             let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -5191,13 +5223,25 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         }
         function removeCss() { const st = document.getElementById(FOLDER_CSS_ID); if (st) st.remove(); }
 
-        /* ---------- 状态（v0.9.x 树形模型：无全局筛选/抽屉；展开态持久化于 data.expanded） ---------- */
-        let fCurrentMenuSid = null;   // 当前打开三点菜单所属的会话
-        let lastMenuOpenAt = 0;       // 最近一次点击打开官方 ⋯ 菜单的时刻（capture click 记录）
-        let lastRealMoveAt = 0;       // 最近一次真实指针位移时刻（捕获阶段记录）
-        function recordPointer() { lastRealMoveAt = Date.now(); }
-        const isExpanded = (id) => data.expanded[id] !== false;   // 默认展开
-        const toggleExpanded = (id) => { data.expanded[id] = !isExpanded(id); };
+        function destroy() {
+            removeCss();
+            // 移除注入的 --ds-* CSS 变量（复原官网原生配色源）
+            const rs = document.documentElement.style;
+            ['--ds-text','--ds-sub','--ds-hover','--ds-active-bg','--ds-accent','--ds-divider','--ds-border']
+                .forEach((k) => rs.removeProperty(k));
+        }
+        return { folderColor, shadeHex, isDark, applyTheme, injectCss, destroy };
+    }
+
+    function createFolderSidebar(store, { folderColor, shadeHex, isDark }) {
+        const sessionIdOf = (a) => {
+            const m = (a.getAttribute('href') || '').match(/\/s\/([^/?#]+)/);
+            return m ? m[1] : null;
+        };
+        const linkSelector = 'a[href^="/a/chat/s/"]';
+        const nativeLinks = () => document.querySelectorAll(linkSelector);
+        const nativeNodeFor = sid => Array.from(nativeLinks()).find(a => sessionIdOf(a) === sid);
+        const currentSid = () => (location.pathname.match(/\/s\/([^/]+)/) || [])[1] || null;
 
         /* ---------- 面板定位（挂点沿用 v0.8.1/v0.9.x 稳定方案） ---------- */
         function findNewChatBtn() {
@@ -5208,7 +5252,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         }
         function findScrollContainer() {
             // 优先：从任意会话链接向上找 overflow:auto/scroll 祖先（列表滚动容器）
-            const link = document.querySelector('a[href^="/a/chat/s/"]');
+            const link = document.querySelector(linkSelector);
             if (link) {
                 let el = link.parentElement;
                 while (el) {
@@ -5249,94 +5293,17 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             pinnedGroupEl = (head && head.parentElement) ? head.parentElement : null;
             return pinnedGroupEl;
         }
-        function ensurePanel() {
-            applyTheme();
-            let panel = document.getElementById('dsFolderPanel');
-            if (panel) {
-                // 已存在：沿祖先链判断是否已在滚动容器内。面板经「置顶」sticky 行挂入其所在内容包装层
-                // （如 _3098d02，overflow:visible），真正的列表 scroller（_6d215eb ds-scroll-area）在其
-                // 上方若干层——只查直接父级会误判为"未挂载"，导致每轮 schedule 重挂 + renderFolders 重建
-                // .dsList（真实 mutation）→ observer → schedule 的无限刷新循环。
-                let inScroller = false;
-                let anc = panel.parentElement;
-                while (anc && anc !== document.body) {
-                    const ov = getComputedStyle(anc).overflowY;
-                    if (ov === 'auto' || ov === 'scroll') { inScroller = true; break; }
-                    anc = anc.parentElement;
-                }
-                if (inScroller) {
-                    // 位置校验（v4.9.1 修正自愈判据）：仅当面板**挂在正确锚点**时才认作稳态 → 零扫描早退。
-                    // 此前判据为「不在「置顶」分组内即稳态」，语义过宽：若面板曾被兜底挂到滚动容器最顶部
-                    // （页面早期 sticky「置顶」头尚未渲染时 `findPinnedGroup()` 返回 null 所走的兜底路径），
-                    // 该条件恒成立 → 守卫误判稳态、永不复位，导致面板长期卡在错误位置并残留 22px 死空白。
-                    // 现改为直接核对锚点：有「置顶」分组时面板须紧跟其后；无分组时须为滚动容器首子节点。
-                    const pg = findPinnedGroup();
-                    const sc0 = findScrollContainer();
-                    const anchored = pg ? (panel.previousElementSibling === pg) : (sc0 && sc0.firstChild === panel);
-                    if (anchored) return;   // 位置正确 → 稳态早退（避免每轮 schedule 重挂引发无限刷新循环）
-                    // 位置不正确（夹在置顶分组内 / 兜底挂在最顶而分组已出现 / 误插容器外）→ 继续走下方重挂迁移
-                }
-                // 面板在文档中但不在滚动容器内（误插残留/容器被替换）→ 继续走下方重挂
-            }
-            const sc = findScrollContainer();
-            if (!sc) return;   // 侧栏/滚动容器尚未就绪：暂不挂载，等下次 schedule 重试（避免误插容器外被钉死）
-            if (!panel) {
-                panel = document.createElement('div');
-                panel.id = 'dsFolderPanel';
-                panel.innerHTML = `
-                <div class="dsfh">
-                    <span class="dsHeadTitle" title="${data.collapsed ? '展开全部' : '折叠全部'}" role="button" tabindex="0">
-                        <b>文件夹</b><svg class="dsHeadCaret" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3.5 6 8 10.5 12.5 6"/></svg>
-                    </span>
-                    <button class="dsNew" title="新建文件夹">＋ 新建</button>
-                </div>
-                <div class="dsList"></div>`;
-                const headTitle = panel.querySelector('.dsHeadTitle');
-                const foldAll = () => { data.collapsed = !data.collapsed; saveData(); setCollapsedUI(); };
-                headTitle.addEventListener('click', foldAll);
-                headTitle.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); foldAll(); }
-                });
-                panel.querySelector('.dsNew').addEventListener('click', () => {
-                    data.collapsed = false;          // 新建时自动展开，方便立即看到新夹
-                    setCollapsedUI();                 // 先反映（含保存 collapsed）
-                    onCreateFolder();
-                });
-            }
-            // 挂入/重挂入滚动容器（若面板此前被误插到别处则自动迁移，修复升级前的残留）
-            // 锚点 = 「置顶」分组容器之后：原生是 [置顶 sticky 头 → 置顶会话 → 分隔线]，
-            // 若插在 sticky 头之后会夹在「置顶」标题与置顶会话之间，把分组切断。
-            const pg = findPinnedGroup();
-            if (pg) {
-                if (panel.previousElementSibling !== pg) pg.insertAdjacentElement('afterend', panel);
-                if (panel.style.paddingTop !== '') panel.style.paddingTop = '';   // 正常位置：对齐原生「分组头→首行」零间距节奏，无需为悬浮按钮预留
-            } else {
-                if (sc.firstChild !== panel) sc.insertBefore(panel, sc.firstChild);   // 兜底：无置顶分组时插到列表最顶
-                if (panel.style.paddingTop !== '22px') panel.style.paddingTop = '22px';         // 顶部让开原生悬浮「多选」按钮带
-            }
-            setCollapsedUI();   // 挂载后再应用折叠态（原在创建块调用时面板未入 DOM，getElementById 找不到 → no-op，导致刷新后 data.collapsed 不生效）
-            return true; // 本轮重新挂载，交给调度器用同一份会话快照渲染
-        }
-
-        /* ---- 面板整体折叠态 UI（数据在 data.collapsed；纯 class 由 CSS 控制显示） ---- */
-        function setCollapsedUI() {
-            const panel = document.getElementById('dsFolderPanel');
-            if (!panel) return;
-            panel.classList.toggle('collapsed', !!data.collapsed);
-            const t = panel.querySelector('.dsHeadTitle');
-            if (t) t.title = data.collapsed ? '展开全部' : '折叠全部';
-        }
 
         /* ---- 归档可见性：已收进文件夹的会话从原生历史列表隐藏（避免点它时官方滚回原位） ----
            例外：「置顶」分组内的行不隐藏——置顶是用户的显式行为，若因归档进文件夹就整组消失，
            等于置顶功能被脚本静默废掉（实测：脚本开启时置顶会话容器高度归 0）。 */
         function syncArchiveVisibility(all) {
-            const validFolders = new Set(data.folders.map(f => f.id));
+            const validFolders = new Set(store.folders.map(f => f.id));
             const pg = findPinnedGroup();
             all.forEach((a) => {
                 const sid = sessionIdOf(a);
                 const isPinned = !!(pg && pg.contains(a));
-                if (!isPinned && sid && Object.hasOwn(data.links, sid) && validFolders.has(data.links[sid])) {
+                if (!isPinned && sid && Object.hasOwn(store.links, sid) && validFolders.has(store.links[sid])) {
                     if (a.style.display !== 'none') { a.style.display = 'none'; a.dataset.dsArchived = '1'; }
                 } else if (a.dataset.dsArchived === '1') {
                     a.style.display = ''; delete a.dataset.dsArchived;
@@ -5355,6 +5322,55 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             const inSelectMode = !!(listRoot && listRoot.querySelector('.ds-checkbox'));
             panel.classList.toggle('dsSelectModeHidden', inSelectMode);
         }
+
+        /* ---------- 标签 / 标题 ---------- */
+        function titleOf(a) {
+            const label = a.querySelector('div.c08e6e93') || a;
+            const text = Array.from(label.childNodes, n => n.matches?.('.dsTag') ? '' : n.textContent).join('');
+            return text.trim() || '未命名对话';
+        }
+        function refreshTags(links) {
+            const dark = isDark();
+            const names = new Map(store.folders.map(f => [f.id, f.name]));
+            links.forEach((a) => {
+                const sid = sessionIdOf(a);
+                const fid = store.links[sid] || null;
+                const titleEl = a.querySelector('div.c08e6e93');
+                if (!titleEl) return;
+                const existing = titleEl.querySelector('.dsTag');
+                if (names.has(fid)) {
+                    const name = names.get(fid) || '';
+                    if (existing && existing.textContent === name && existing.dataset.fid === fid
+                        && existing.dataset.dark === String(dark)) return;
+                    const c = folderColor(fid);
+                    const tag = existing || document.createElement('span');
+                    tag.className = 'dsTag';
+                    tag.textContent = name;
+                    tag.dataset.fid = fid;
+                    tag.dataset.dark = String(dark);
+                    tag.style.background = c + '30';
+                    tag.style.color = dark ? c : shadeHex(c, -0.48);
+                    if (!existing) titleEl.appendChild(tag);
+                } else if (existing) { existing.remove(); }
+            });
+        }
+
+        function destroy() {
+            // 复位归档隐藏：把 syncArchiveVisibility 藏起来的官方会话行全部还原（不越权动原生结构）
+            document.querySelectorAll('a[data-ds-archived]').forEach(a => { a.style.display = ''; delete a.dataset.dsArchived; });
+            pinnedGroupEl = null;
+            document.querySelectorAll('.dsTag').forEach((el) => el.remove());
+        }
+
+        return {
+            sessionIdOf, linkSelector, nativeLinks, nativeNodeFor, currentSid, titleOf,
+            findScrollContainer, findPinnedGroup, syncArchiveVisibility, syncSelectModeLock,
+            refreshTags, destroy,
+        };
+    }
+
+    function createFolderPin({ findPinnedGroup }) {
+        let pinGroupCollapsed = !!GM_getValue(STORAGE_PIN_COLLAPSED, false);   // 原生「置顶」分组折叠态
 
         /* ---- 原生「置顶」分组折叠 ----
            取「置顶」分组容器内的 sticky 头作为可点击标题；折叠 = 隐藏容器内除标题外的所有兄弟。
@@ -5408,6 +5424,102 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             document.querySelectorAll('.ds-pin-head').forEach((h) => h.classList.remove('ds-pin-head', 'dsPinCollapsed'));
         }
 
+        /* 置顶折叠能力开关（由设置面板驱动）：开启则绑定点击并应用折叠态；关闭则解绑并还原被折叠节点。 */
+        function setPinCollapsible(enabled) {
+            if (!folderManagerEnabled) return;   // 文件夹模块未启用时无需处理
+            if (enabled) { bindPinClick(); applyPinCollapse(); }
+            else { resetPinCollapseUi(); }
+        }
+
+        return {
+            bindPinClick, applyPinCollapse, setPinCollapsible, resetPinCollapseUi,
+            reload() { pinGroupCollapsed = !!GM_getValue(STORAGE_PIN_COLLAPSED, false); },
+        };
+    }
+
+    function createFolderTree(store, sidebar, { applyTheme }) {
+        const { nativeLinks, nativeNodeFor, sessionIdOf, currentSid, titleOf, findScrollContainer,
+            findPinnedGroup, syncArchiveVisibility, refreshTags } = sidebar;
+        const { isExpanded, toggleExpanded } = store;
+
+        function ensurePanel() {
+            applyTheme();
+            let panel = document.getElementById('dsFolderPanel');
+            if (panel) {
+                // 已存在：沿祖先链判断是否已在滚动容器内。面板经「置顶」sticky 行挂入其所在内容包装层
+                // （如 _3098d02，overflow:visible），真正的列表 scroller（_6d215eb ds-scroll-area）在其
+                // 上方若干层——只查直接父级会误判为"未挂载"，导致每轮 schedule 重挂 + renderFolders 重建
+                // .dsList（真实 mutation）→ observer → schedule 的无限刷新循环。
+                let inScroller = false;
+                let anc = panel.parentElement;
+                while (anc && anc !== document.body) {
+                    const ov = getComputedStyle(anc).overflowY;
+                    if (ov === 'auto' || ov === 'scroll') { inScroller = true; break; }
+                    anc = anc.parentElement;
+                }
+                if (inScroller) {
+                    // 位置校验（v4.9.1 修正自愈判据）：仅当面板**挂在正确锚点**时才认作稳态 → 零扫描早退。
+                    // 此前判据为「不在「置顶」分组内即稳态」，语义过宽：若面板曾被兜底挂到滚动容器最顶部
+                    // （页面早期 sticky「置顶」头尚未渲染时 `findPinnedGroup()` 返回 null 所走的兜底路径），
+                    // 该条件恒成立 → 守卫误判稳态、永不复位，导致面板长期卡在错误位置并残留 22px 死空白。
+                    // 现改为直接核对锚点：有「置顶」分组时面板须紧跟其后；无分组时须为滚动容器首子节点。
+                    const pg = findPinnedGroup();
+                    const sc0 = findScrollContainer();
+                    const anchored = pg ? (panel.previousElementSibling === pg) : (sc0 && sc0.firstChild === panel);
+                    if (anchored) return;   // 位置正确 → 稳态早退（避免每轮 schedule 重挂引发无限刷新循环）
+                    // 位置不正确（夹在置顶分组内 / 兜底挂在最顶而分组已出现 / 误插容器外）→ 继续走下方重挂迁移
+                }
+                // 面板在文档中但不在滚动容器内（误插残留/容器被替换）→ 继续走下方重挂
+            }
+            const sc = findScrollContainer();
+            if (!sc) return;   // 侧栏/滚动容器尚未就绪：暂不挂载，等下次 schedule 重试（避免误插容器外被钉死）
+            if (!panel) {
+                panel = document.createElement('div');
+                panel.id = 'dsFolderPanel';
+                panel.innerHTML = `
+                <div class="dsfh">
+                    <span class="dsHeadTitle" title="${store.collapsed ? '展开全部' : '折叠全部'}" role="button" tabindex="0">
+                        <b>文件夹</b><svg class="dsHeadCaret" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3.5 6 8 10.5 12.5 6"/></svg>
+                    </span>
+                    <button class="dsNew" title="新建文件夹">＋ 新建</button>
+                </div>
+                <div class="dsList"></div>`;
+                const headTitle = panel.querySelector('.dsHeadTitle');
+                const foldAll = () => { store.toggleCollapsed(); setCollapsedUI(); };
+                headTitle.addEventListener('click', foldAll);
+                headTitle.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); foldAll(); }
+                });
+                panel.querySelector('.dsNew').addEventListener('click', () => {
+                    store.expandPanel();          // 新建时自动展开，方便立即看到新夹
+                    setCollapsedUI();                 // 先更新面板，创建成功时一并保存
+                    onCreateFolder();
+                });
+            }
+            // 挂入/重挂入滚动容器（若面板此前被误插到别处则自动迁移，修复升级前的残留）
+            // 锚点 = 「置顶」分组容器之后：原生是 [置顶 sticky 头 → 置顶会话 → 分隔线]，
+            // 若插在 sticky 头之后会夹在「置顶」标题与置顶会话之间，把分组切断。
+            const pg = findPinnedGroup();
+            if (pg) {
+                if (panel.previousElementSibling !== pg) pg.insertAdjacentElement('afterend', panel);
+                if (panel.style.paddingTop !== '') panel.style.paddingTop = '';   // 正常位置：对齐原生「分组头→首行」零间距节奏，无需为悬浮按钮预留
+            } else {
+                if (sc.firstChild !== panel) sc.insertBefore(panel, sc.firstChild);   // 兜底：无置顶分组时插到列表最顶
+                if (panel.style.paddingTop !== '22px') panel.style.paddingTop = '22px';         // 顶部让开原生悬浮「多选」按钮带
+            }
+            setCollapsedUI();   // 挂载后再应用折叠态（原在创建块调用时面板未入 DOM，getElementById 找不到 → no-op，导致刷新后 store.collapsed 不生效）
+            return true; // 本轮重新挂载，交给调度器用同一份会话快照渲染
+        }
+
+        /* ---- 面板整体折叠态 UI（数据在 store.collapsed；纯 class 由 CSS 控制显示） ---- */
+        function setCollapsedUI() {
+            const panel = document.getElementById('dsFolderPanel');
+            if (!panel) return;
+            panel.classList.toggle('collapsed', !!store.collapsed);
+            const t = panel.querySelector('.dsHeadTitle');
+            if (t) t.title = store.collapsed ? '展开全部' : '折叠全部';
+        }
+
         /* ---------- 树形渲染 ---------- */
         /* 文件夹行图标：折叠 = 空心文件夹；展开 = 打开文件夹（实心） */
         const ICON_FOLDER_CLOSED = "<svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linejoin=\"round\"><path d=\"M3.2 6.2A1.7 1.7 0 0 1 4.9 4.5h4.6l2 2.2h7.6a1.7 1.7 0 0 1 1.7 1.7v9.6a1.7 1.7 0 0 1-1.7 1.7H4.9a1.7 1.7 0 0 1-1.7-1.7V6.2Z\"/></svg>";
@@ -5420,7 +5532,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             const bySession = new Map();
             for (const link of links) bySession.set(sessionIdOf(link), link);
             const byFolder = new Map();
-            for (const [sid, fid] of Object.entries(data.links)) {
+            for (const [sid, fid] of Object.entries(store.links)) {
                 if (!byFolder.has(fid)) byFolder.set(fid, []);
                 byFolder.get(fid).push(sid);
             }
@@ -5428,7 +5540,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
 
             const activeSid = currentSid();
 
-            data.folders.forEach((f) => {
+            store.folders.forEach((f) => {
                 const sids = byFolder.get(f.id) || [];
 
                 // 文件夹树行
@@ -5445,13 +5557,13 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 row.querySelector('.dsName').textContent = f.name;
                 row.querySelector('.dsCaret').addEventListener('click', (ev) => {
                     ev.stopPropagation();
-                    toggleExpanded(f.id); saveData(); renderFolders();
+                    toggleExpanded(f.id); renderFolders();
                 });
                 // 点文件夹行（排除箭头与操作钮）：切换展开/折叠
                 row.addEventListener('click', (ev) => {
                     if (ev.target.dataset.act) return;
                     if (ev.target.classList.contains('dsCaret')) return;
-                    toggleExpanded(f.id); saveData(); renderFolders();
+                    toggleExpanded(f.id); renderFolders();
                 });
                 row.querySelector('[data-act="rename"]').addEventListener('click', (ev) => { ev.stopPropagation(); onRenameFolder(f); });
                 row.querySelector('[data-act="del"]').addEventListener('click', (ev) => { ev.stopPropagation(); onDeleteFolder(f); });
@@ -5486,8 +5598,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                         out.textContent = '移出';
                         out.addEventListener('click', (ev) => {
                             ev.stopPropagation();
-                            delete data.links[sid];
-                            saveData(); resyncFolders();
+                            store.move(sid, null); resyncFolders();
                         });
                         cr.appendChild(out);
                         wrap.appendChild(cr);
@@ -5496,7 +5607,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 }
             });
 
-            if (data.folders.length === 0) {
+            if (store.folders.length === 0) {
                 const e = document.createElement('div');
                 e.className = 'dsEmpty';
                 e.textContent = '还没有文件夹，点「+ 新建」';
@@ -5549,54 +5660,34 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             const name = prompt('新建文件夹名称：', '新建文件夹');
             if (name === null) return;
             const t = name.trim(); if (!t) return;
-            data.folders.push({ id: genId(), name: t });
-            saveData(); renderFolders();
+            store.create(t); renderFolders();
         }
         function onRenameFolder(f) {
             const name = prompt('重命名文件夹：', f.name);
             if (name === null) return;
             const t = name.trim(); if (!t) return;
-            f.name = t; saveData(); resyncFolders();
+            store.rename(f, t); resyncFolders();
         }
         function onDeleteFolder(f) {
             if (!confirm(`删除文件夹「${f.name}」？其中的对话会回到「全部对话」。`)) return;
-            data.folders = data.folders.filter((x) => x.id !== f.id);
-            for (const k of Object.keys(data.links)) if (data.links[k] === f.id) delete data.links[k];
-            delete data.expanded[f.id];
-            saveData(); resyncFolders();
+            store.remove(f.id);
+            resyncFolders();
         }
 
-        /* ---------- 标签 / 标题 ---------- */
-        function titleOf(a) {
-            const label = a.querySelector('div.c08e6e93') || a;
-            const text = Array.from(label.childNodes, n => n.matches?.('.dsTag') ? '' : n.textContent).join('');
-            return text.trim() || '未命名对话';
+        function destroy() {
+            if (_dsConvTip) { _dsConvTip.remove(); _dsConvTip = null; }   // 清掉自绘 tooltip 残留节点
+            const panel = document.getElementById('dsFolderPanel'); if (panel) panel.remove();
         }
-        function refreshTags(links) {
-            const dark = isDark();
-            const names = new Map(data.folders.map(f => [f.id, f.name]));
-            links.forEach((a) => {
-                const sid = sessionIdOf(a);
-                const fid = data.links[sid] || null;
-                const titleEl = a.querySelector('div.c08e6e93');
-                if (!titleEl) return;
-                const existing = titleEl.querySelector('.dsTag');
-                if (names.has(fid)) {
-                    const name = names.get(fid) || '';
-                    if (existing && existing.textContent === name && existing.dataset.fid === fid
-                        && existing.dataset.dark === String(dark)) return;
-                    const c = folderColor(fid);
-                    const tag = existing || document.createElement('span');
-                    tag.className = 'dsTag';
-                    tag.textContent = name;
-                    tag.dataset.fid = fid;
-                    tag.dataset.dark = String(dark);
-                    tag.style.background = c + '30';
-                    tag.style.color = dark ? c : shadeHex(c, -0.48);
-                    if (!existing) titleEl.appendChild(tag);
-                } else if (existing) { existing.remove(); }
-            });
-        }
+
+        return { ensurePanel, renderFolders, resyncFolders, setCollapsedUI, hideConvTip, destroy };
+    }
+
+    function createFolderMenu(store, { sessionIdOf, linkSelector }, { isDark, folderColor }, { resyncFolders }) {
+        let fCurrentMenuSid = null;   // 当前打开三点菜单所属的会话
+        let lastMenuOpenAt = 0;       // 最近一次点击打开官方 ⋯ 菜单的时刻（capture click 记录）
+        let lastRealMoveAt = 0;       // 最近一次真实指针位移时刻（捕获阶段记录）
+        function recordPointer() { lastRealMoveAt = Date.now(); }
+        const menuSelector = '.ds-dropdown-menu[role="menu"]';
 
         /* ---------- 官方三点菜单注入 ---------- */
         function escapeHtml(s) {
@@ -5614,7 +5705,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             if (!folderManagerEnabled) return;
             const btn = e.target.closest('[class*="ds-button"]');
             if (!btn) return;
-            const link = btn.closest('a[href^="/a/chat/s/"]');
+            const link = btn.closest(linkSelector);
             if (!link) return;
             const sid = sessionIdOf(link);
             if (sid) fCurrentMenuSid = sid;
@@ -5687,8 +5778,8 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 box-shadow:0 10px 30px rgba(0,0,0,.4);font-size:13.5px;color:var(--ds-text);
                 max-height:calc(100vh - 16px);overflow:auto;`;
             let html = '';
-            for (const f of data.folders) {
-                html += `<div class="dsmpItem" data-fid="${f.id}">
+            for (const f of store.folders) {
+                html += `<div class="dsmpItem" data-fid="${escapeHtml(f.id)}">
                     <span style="width:9px;height:9px;border-radius:50%;background:${folderColor(f.id)};display:inline-block;"></span>${escapeHtml(f.name)}</div>`;
             }
             html += `<div class="dsmpSep"></div>
@@ -5712,19 +5803,15 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             pop.addEventListener('click', (ev) => {
                 const it = ev.target.closest('.dsmpItem');
                 if (!it) return;
-                let fid = it.dataset.fid;
+                const fid = it.dataset.fid;
                 if (fid === '__new__') {
                     const name = prompt('新建文件夹名称：', '新建文件夹');
                     if (name === null) return;
                     const t = name.trim(); if (!t) return;
-                    fid = genId(); data.folders.push({ id: fid, name: t });
-                    data.links[sid] = fid;
-                } else if (fid === '__none__') {
-                    delete data.links[sid];
+                    store.create(t, sid);
                 } else {
-                    data.links[sid] = fid;
+                    store.move(sid, fid === '__none__' ? null : fid);
                 }
-                saveData();
                 // 收敛「移动」：仅移除我们自己的浮层，绝不把祖级官方浮层容器 .ds-floating-container 设 display:none。
                 // 原因：官方该容器跨会话复用（React portal 只在首开时创建、之后复用），若我们用内联 none 藏死它，
                 // 之后再次点 ⋯ 菜单只会渲染进这个永久隐藏的容器 → 表现为“菜单点不开/无反应”。
@@ -5736,20 +5823,41 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         }
         function injectMenus() {
             if (!folderManagerEnabled) return;
-            document.querySelectorAll('.ds-dropdown-menu[role="menu"]').forEach((menu) => {
+            document.querySelectorAll(menuSelector).forEach((menu) => {
                 const t = menu.textContent || '';
                 if (!/重命名/.test(t) || !/删除/.test(t)) return; // 仅会话菜单
                 injectMoveToFolder(menu);
             });
         }
 
+        function bind() {
+            document.addEventListener('pointermove', recordPointer, { capture: true, passive: true });
+            document.addEventListener('pointerdown', rememberMenuTime, true);
+            document.addEventListener('click', rememberMenuSession, true);
+        }
+
+        function destroy() {
+            document.removeEventListener('pointermove', recordPointer, true);
+            document.removeEventListener('pointerdown', rememberMenuTime, true);
+            document.removeEventListener('click', rememberMenuSession, true);
+            fCurrentMenuSid = null;
+            closeFolderPopup();
+            document.querySelectorAll('[data-ds-move]').forEach((el) => el.remove());
+        }
+
+        return { menuSelector, injectMenus, closeFolderPopup, bind, destroy };
+    }
+
+    function createFolderScheduler(sidebar, tree, menu, pin) {
+        const { linkSelector, currentSid, nativeLinks, refreshTags, syncArchiveVisibility, syncSelectModeLock } = sidebar;
+        const { ensurePanel, renderFolders } = tree;
+        const { menuSelector, injectMenus } = menu;
+
         /* ---------- 由外层驱动的刷新（取代原自持 observer；v0.9.2 导航守卫防自循环） ---------- */
         let folderPending = null;
-        let folderLastSid = (location.pathname.match(/\/s\/([^/]+)/) || [])[1] || null;   // 高亮/重绘守卫
-        const menuSelector = '.ds-dropdown-menu[role="menu"]';
+        let folderLastSid = currentSid();
         const nativeSelector = `${linkSelector}, ${menuSelector}, .ds-checkbox, .ds-scroll-area, aside, nav`;
         const ownSelector = '#dsFolderPanel, #dsFolderPop, .dsTag, [data-ds-move]';
-        const currentSid = () => (location.pathname.match(/\/s\/([^/]+)/) || [])[1] || null;
         let treeDirty = false;
         function needsRefresh(m) {
             if (!folderManagerEnabled) return false;
@@ -5798,69 +5906,70 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                     syncArchiveVisibility(links);
                 }
                 syncSelectModeLock();    // 原生多选态下禁用文件夹树交互（模式互斥）
-                if (pinGroupCollapsible) applyPinCollapse();   // 重放「置顶」分组折叠态（React 重建会重置；仅开关开启时）
+                if (pinGroupCollapsible) pin.applyPinCollapse();   // 重放「置顶」分组折叠态（React 重建会重置；仅开关开启时）
             }, 120);
         }
         function cancelSchedule() { if (folderPending) { clearTimeout(folderPending); folderPending = null; } }
 
-        /* ---------- on / off（外层开关驱动） ---------- */
-        function on() {
-            folderRuntimeEnabled = true;
-            document.addEventListener('pointermove', recordPointer, { capture: true, passive: true });
-            document.addEventListener('pointerdown', rememberMenuTime, true);
-            document.addEventListener('click', rememberMenuSession, true);
-            window.addEventListener('popstate', schedule);
-            injectCss();
-            applyTheme();
-            if (pinGroupCollapsible) bindPinClick();   // 置顶折叠为 opt-in，仅开关开启时接管点击
-            schedule();
-        }
-        function off() {
-            folderRuntimeEnabled = false;
-            document.removeEventListener('pointermove', recordPointer, true);
-            document.removeEventListener('pointerdown', rememberMenuTime, true);
-            document.removeEventListener('click', rememberMenuSession, true);
-            window.removeEventListener('popstate', schedule);
-            cancelSchedule();
-            resetPinCollapseUi();   // 解绑「置顶」折叠点击并还原被折叠隐藏的原生节点
-            fCurrentMenuSid = null;
-            closeFolderPopup();
-            if (_dsConvTip) { _dsConvTip.remove(); _dsConvTip = null; }   // 清掉自绘 tooltip 残留节点
-            // 复位归档隐藏：把 syncArchiveVisibility 藏起来的官方会话行全部还原（不越权动原生结构）
-            document.querySelectorAll('a[data-ds-archived]').forEach(a => { a.style.display = ''; delete a.dataset.dsArchived; });
-            pinnedGroupEl = null;
-            document.querySelectorAll('[data-ds-move]').forEach((el) => el.remove());
-            document.querySelectorAll('.dsTag').forEach((el) => el.remove());
-            const panel = document.getElementById('dsFolderPanel'); if (panel) panel.remove();
-            removeCss();
-            // 移除注入的 --ds-* CSS 变量（复原官网原生配色源）
-            const rs = document.documentElement.style;
-            ['--ds-text','--ds-sub','--ds-hover','--ds-active-bg','--ds-accent','--ds-divider','--ds-border']
-                .forEach((k) => rs.removeProperty(k));
-        }
-        function refreshData() {
-            data = loadData();
-            pinGroupCollapsed = !!GM_getValue(STORAGE_PIN_COLLAPSED, false);
-            if (!folderManagerEnabled) return;
-            closeFolderPopup();
-            hideConvTip();
-            setCollapsedUI();
+        function invalidate() {
             treeDirty = true;
             schedule();
         }
 
-        /* 置顶折叠能力开关（由设置面板驱动）：开启则绑定点击并应用折叠态；关闭则解绑并还原被折叠节点。 */
-        function setPinCollapsible(enabled) {
-            if (!folderManagerEnabled) return;   // 文件夹模块未启用时无需处理
-            if (enabled) { bindPinClick(); applyPinCollapse(); }
-            else { resetPinCollapseUi(); }
+        return { needsRefresh, schedule, cancelSchedule, invalidate };
+    }
+
+    // 文件夹管理复用核心观察器。仅在启用期间挂载页面元素和监听器。
+    const folderUnit = (() => {
+        const store = createFolderStore();
+        const theme = createFolderTheme();
+        const sidebar = createFolderSidebar(store, theme);
+        const pin = createFolderPin(sidebar);
+        const tree = createFolderTree(store, sidebar, theme);
+        const menu = createFolderMenu(store, sidebar, theme, tree);
+        const scheduler = createFolderScheduler(sidebar, tree, menu, pin);
+        let active = false;
+
+        function on() {
+            if (active) return;
+            active = true;
+            menu.bind();
+            window.addEventListener('popstate', scheduler.schedule);
+            theme.injectCss();
+            theme.applyTheme();
+            if (pinGroupCollapsible) pin.bindPinClick();
+            scheduler.schedule();
         }
 
-        return { on, off, schedule, needsRefresh, refreshData, setPinCollapsible, isDark };
+        function off() {
+            if (!active) return;
+            active = false;
+            window.removeEventListener('popstate', scheduler.schedule);
+            scheduler.cancelSchedule();
+            pin.resetPinCollapseUi();
+            menu.destroy();
+            tree.destroy();
+            sidebar.destroy();
+            theme.destroy();
+        }
+
+        function refreshData() {
+            store.reload();
+            pin.reload();
+            if (!active) return;
+            menu.closeFolderPopup();
+            tree.hideConvTip();
+            tree.setCollapsedUI();
+            scheduler.invalidate();
+        }
+
+        return {
+            on, off, refreshData, isDark: theme.isDark,
+            schedule: scheduler.schedule, needsRefresh: scheduler.needsRefresh,
+            setPinCollapsible: pin.setPinCollapsible,
+        };
     })();
 
-    // 本页操作和跨标签同步共享同一启停路径。
-    let folderRuntimeEnabled = false;
     runtime.register({
         id: 'folder',
         init() { if (folderManagerEnabled) folderUnit.on(); },
@@ -5872,14 +5981,14 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             if (refresh) folderUnit.schedule();
         },
         onSettingsChange(has) {
-            if (has(STORAGE_FOLDER_MANAGER) && folderManagerEnabled !== folderRuntimeEnabled) {
+            if (has(STORAGE_FOLDER_MANAGER)) {
                 if (folderManagerEnabled) folderUnit.on();
                 else folderUnit.off();
             }
             if (has(STORAGE_PIN_COLLAPSIBLE)) folderUnit.setPinCollapsible(pinGroupCollapsible);
             if (has(STORAGE_FOLDER_DATA, STORAGE_PIN_COLLAPSED)) folderUnit.refreshData();
         },
-        destroy() { if (folderRuntimeEnabled) folderUnit.off(); },
+        destroy() { folderUnit.off(); },
     });
 
     function createMdCommon() {

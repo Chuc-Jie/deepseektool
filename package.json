@@ -12,7 +12,7 @@
     "test": "npm run test:unit && npm run test:dom && npm run test:integration",
     "test:integration": "node tests/pr-stability.cjs && node tests/pr-thinking.cjs && node tests/pr-table.cjs && node tests/pr-reminder.cjs",
     "test:unit": "npm run check:user && node tests/lifecycle.mjs && node tests/extension-state.mjs",
-    "test:dom": "node tests/settings.cjs && node tests/fold-reset.cjs && node tests/table-lifecycle.cjs && node tests/table-edge-cases.js && node tests/export-boundaries.cjs && node tests/export-tasks.cjs && node tests/markdown-export.cjs",
+    "test:dom": "node tests/settings.cjs && node tests/folder-lifecycle.cjs && node tests/fold-reset.cjs && node tests/table-lifecycle.cjs && node tests/table-edge-cases.js && node tests/export-boundaries.cjs && node tests/export-tasks.cjs && node tests/markdown-export.cjs",
     "test:perf": "node tests/long-session.cjs",
     "test:browser": "node tests/runtime-incremental.cjs",
     "verify": "npm run build && npm test && node tests/panel-theme.mjs && npm run test:perf && npm run test:browser"

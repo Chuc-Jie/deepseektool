@@ -11,7 +11,9 @@ function fixture(t, html, config, ...modules) {
     const features = {};
     Object.assign(window, config, { runtime: { register(unit) { features[unit.id] = unit; } } });
     t.after(() => window.close());
-    const source = modules.map(name => readFileSync(join(__dirname, '../src/features', name + '.js'), 'utf8')).join('\n');
+    const source = modules.map(name => name === 'folder'
+        ? require('./folder-source.cjs')
+        : readFileSync(join(__dirname, '../src/features', name + '.js'), 'utf8')).join('\n');
     runInContext(source + (modules.includes('code-fold/icons') ? '\nObject.assign(window, { ICON_CHEVRON_DOWN, ICON_CHEVRON_UP });' : ''), dom.getInternalVMContext());
     return { window, document: window.document, features };
 }
