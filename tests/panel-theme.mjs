@@ -1,9 +1,25 @@
 // npm run build 后执行，验证发行菜单和页面面板共用两套主题。
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { assemble } from '../extension/assemble.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const script = read('deepseektool.user.js');
+const src = fileURLToPath(new URL('../src/', import.meta.url));
+const { files } = await assemble();
+const styles = readdirSync(src, { recursive: true }).filter(name => name.endsWith('.css'));
+assert.deepEqual(files.filter(file => file.endsWith('.css')).sort(),
+  styles.map(name => join(src, name)).sort(), '监听列表应覆盖所有样式且无重复');
+
+const groups = JSON.parse(read('src/modules.json')).filter(item => Array.isArray(item) || item.endsWith('.css'));
+const injections = [...script.matchAll(/^    GM_addStyle\(`\n([\s\S]*?)\n    `\);/gm)];
+assert.equal(injections.length, groups.length);
+for (const [index, group] of groups.entries()) {
+  const expected = [group].flat().map(name => read('src/' + name).replace(/\r\n/g, '\n').trimEnd()).join('\n\n');
+  assert.equal(injections[index][1], expected.replace(/`|\$\{/g, '\\$&'), '样式注入顺序 ' + index);
+}
 const css = read('dist/theme.css');
 const popup = read('dist/popup.css');
 assert.match(read('dist/popup.html'), /href="theme.css"/);

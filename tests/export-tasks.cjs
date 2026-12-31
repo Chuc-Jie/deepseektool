@@ -23,8 +23,7 @@ Object.assign(w, {codeExportEnabled:true,codeImagePrefs:null,showToast(){},
     startTask: () => new Promise(resolve => tasks.push(resolve))});
 const run = source => vm.runInContext(source,dom.getInternalVMContext());
 const load = name => readFileSync(join(__dirname,'../src/features',name+'.js'),'utf8');
-run(require('../src/modules.json').filter(name => name.startsWith('features/code-export/') && name.endsWith('.js'))
-    .map(name => readFileSync(join(__dirname, '../src', name), 'utf8')).join('\n\n'));
+run(require('./feature-source.cjs')('code-export'));
 const open = async () => {
     run("codeImageUnit.open(document.querySelector('pre'))");
     rendering = Promise.withResolvers();

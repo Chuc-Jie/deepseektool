@@ -1,0 +1,35 @@
+        /* 宽屏模式 — 只加宽消息区（设置面板「宽屏模式」的定义：消息区加宽，宽度可调）。
+           数值不写死：JS 按滑轨设定写 --ds-wide-max-width（840–1320px，默认 1000），
+           这里只负责把消息列表的 --message-list-max-width 覆盖成它 —— 拖动滑轨无需刷新页面。
+           作用域：只匹配聊天消息列表，不碰输入区（输入区继承 :root 的 840px，
+           这是功能定义边界，不是遗漏）。:has() 用于官网把变量引用移出内联 style 后仍能命中；
+           旧的内联 style 子串条件保留为兜底。 */
+        html.ds-wide-screen .ds-virtual-list--printable .ds-virtual-list-items,
+        html.ds-wide-screen .ds-virtual-list .ds-virtual-list-items:has(.ds-message),
+        html.ds-wide-screen [class*="ds-virtual-list-items"]:has(.ds-markdown),
+        html.ds-wide-screen [class*="ds-virtual-list-items"][style*="--message-list-max-width"] {
+            --message-list-max-width: var(--ds-wide-max-width, 1000px) !important;
+        }
+
+        /* 透明热区紧贴正文外侧；悬停或拖动时才显示短线和辅助线。 */
+        .ds-width-grip {
+            position: fixed; z-index: 5; transform: translate(-50%, -50%);
+            width: 32px; cursor: ew-resize; user-select: none;
+            color: #3268dd; opacity: 0; transition: opacity .14s;
+        }
+        .ds-width-grip::before, .ds-width-grip::after {
+            content: ""; position: absolute; inset: 0 15px; border-radius: 4px;
+            background: currentColor; opacity: 0; transition: opacity .14s;
+        }
+        .ds-width-grip::after { inset: 50% 14px auto; height: 48px; transform: translateY(-50%); opacity: 1; }
+        .ds-width-grip:hover::before, .ds-wide-preview .ds-width-grip::before { opacity: .22; }
+        body.dark .ds-width-grip { color: #91b4ff; }
+        .ds-width-grip:hover, .ds-wide-preview .ds-width-grip { opacity: 1; }
+        .ds-width-grip span {
+            position: absolute; top: calc(50% - 58px); left: 50%; transform: translateX(-50%);
+            font: 600 12px/24px system-ui; white-space: nowrap; padding: 0 8px;
+            border-radius: 7px; background: #3268dd; color: white; pointer-events: none;
+        }
+        .ds-width-grip span:empty, .ds-md-selection-active .ds-width-grip,
+        body:has(#ds-control-panel-overlay) .ds-width-grip { display: none; }
+        html.ds-wide-preview, html.ds-wide-preview * { cursor: ew-resize !important; user-select: none !important; }

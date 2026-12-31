@@ -1,0 +1,168 @@
+        /* 行式设置项 */
+        .ds-setting-item {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 16px; padding: 16px 0;
+            border-bottom: 1px solid var(--dst-line);
+        }
+        .ds-setting-item:last-child { border-bottom: none; }
+        .ds-setting-label { min-width: 0; }
+        .ds-setting-title { font-size: 14px; font-weight: 600; color: var(--dst-fg); user-select: none; -webkit-user-select: none; }
+        .ds-setting-label small {
+            display: block; margin-top: 4px; font-size: 12.5px; font-weight: 400;
+            color: var(--dst-muted); line-height: 1.55; user-select: text;
+        }
+        .ds-setting-ctrl { flex-shrink: 0; margin-left: 12px; }
+
+        /* 设置页已知限制提示条（如思考折叠的滚动跳动）：淡琥珀底 + 左侧强调条 */
+        .ds-setting-note {
+            margin: 8px 0 10px;
+            padding: 9px 12px 9px 13px;
+            border: 1px solid color-mix(in srgb, #d97706 24%, transparent);
+            border-left: 3px solid color-mix(in srgb, #d97706 62%, transparent);
+            border-radius: var(--dst-control-radius);
+            background: color-mix(in srgb, #f59e0b 8%, transparent);
+            color: var(--dst-muted);
+            font-size: 12px;
+            line-height: 1.65;
+            user-select: text;
+        }
+        body.dark .ds-setting-note {
+            border-color: color-mix(in srgb, #fbbf24 26%, transparent);
+            border-left-color: color-mix(in srgb, #fbbf24 64%, transparent);
+            background: color-mix(in srgb, #fbbf24 9%, transparent);
+        }
+
+        /* 开关：开启时反转滑块颜色，保证两种主题都有对比度。 */
+        .ds-switch { position: relative; display: inline-block; width: 44px; height: 24px; cursor: pointer; flex-shrink: 0; }
+        .ds-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+        .ds-slider {
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background-color: color-mix(in srgb, var(--dst-line) 78%, var(--dst-card) 22%);
+            border: 1px solid var(--dst-line);
+            border-radius: var(--dst-control-radius);
+            transition: background-color 180ms cubic-bezier(.2, 0, 0, 1), border-color 180ms cubic-bezier(.2, 0, 0, 1), box-shadow 180ms cubic-bezier(.2, 0, 0, 1);
+        }
+        /* 滑块沿用浅色：弹窗深色用 surface 作球色，在深色轨道上对比不足，此处保留可辨识度 */
+        .ds-slider::before {
+            content: ""; position: absolute; top: calc(50% - 9px); left: 1px;
+            height: 18px; width: 18px; border-radius: 50%;
+            background: #fff;
+            box-shadow: var(--dsp-shadow-xs);
+            transition: transform 180ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-switch input:checked + .ds-slider { background-color: var(--dst-accent); border-color: var(--dst-accent); }
+        .ds-switch input:checked + .ds-slider::before { transform: translateX(20px); background: var(--dst-on-accent); }
+        .ds-switch input:focus-visible + .ds-slider { outline: 0; box-shadow: 0 0 0 3px var(--dsp-ring); }
+        /* 依赖项未开启 → 子开关置灰不可点（Ant Design disabled 语义：降透明度 + not-allowed） */
+        .ds-setting-item.dsDisabled { opacity: .55; }
+        .ds-setting-item.dsDisabled .ds-setting-title,
+        .ds-setting-item.dsDisabled small { cursor: not-allowed; }
+        .ds-switch input:disabled + .ds-slider { cursor: not-allowed; }
+        .ds-custom-select-trigger.ds-select-disabled { cursor: not-allowed; }
+
+        /* 数字输入 / 单位 */
+        .ds-number-field { display: flex; gap: 6px; align-items: center; }
+        .ds-setting-ctrl input[type="number"] {
+            width: 96px; padding: 9px 12px;
+            border: 1px solid var(--dst-line); border-radius: var(--dst-control-radius);
+            background: var(--dst-card); color: var(--dst-fg);
+            font-size: 14px; font-family: inherit; outline: none;
+            transition: border-color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-setting-ctrl input[type="number"]:focus {
+            border-color: var(--dst-accent);
+            box-shadow: 0 0 0 3px var(--dsp-ring);
+        }
+        .ds-panel-unit { font-size: 13px; color: var(--dst-muted); }
+
+        /* 滑轨（range）—— 轨道底色由 --ds-range-pct 驱动：已选段品牌色、未选段控件底，
+           这样「不加载滚动条样式」也能看出当前位置；读数在右侧用等宽数字对齐。 */
+        .ds-range { display: flex; align-items: center; gap: 10px; }
+        .ds-range-input {
+            -webkit-appearance: none; appearance: none;
+            width: clamp(90px, 14vw, 150px); height: 4px; margin: 0; padding: 0;
+            border-radius: 2px; outline: none; cursor: pointer;
+            background: linear-gradient(to right,
+                var(--dst-accent) 0 var(--ds-range-pct, 0%),
+                color-mix(in srgb, var(--dst-line) 78%, var(--dst-card) 22%) var(--ds-range-pct, 0%) 100%);
+        }
+        /* 滑块球沿用开关的白色 + 品牌色描边：深色面板里仍能看清 */
+        .ds-range-input::-webkit-slider-thumb {
+            -webkit-appearance: none; appearance: none;
+            width: 16px; height: 16px; border-radius: 50%;
+            background: var(--dst-on-accent); border: 2px solid var(--dst-accent);
+            box-shadow: var(--dsp-shadow-xs); cursor: pointer;
+            transition: box-shadow 140ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-range-input::-moz-range-thumb {
+            width: 12px; height: 12px; border-radius: 50%;
+            background: var(--dst-on-accent); border: 2px solid var(--dst-accent);
+            box-shadow: var(--dsp-shadow-xs); cursor: pointer;
+        }
+        .ds-range-input::-moz-range-track { height: 4px; border-radius: 2px; background: transparent; }
+        .ds-range-input:focus-visible { box-shadow: 0 0 0 3px var(--dsp-ring); }
+        .ds-range-input:disabled { cursor: not-allowed; }
+        .ds-range-value {
+            min-width: 52px; text-align: right;
+            font-size: 13px; font-variant-numeric: tabular-nums; color: var(--dst-fg);
+        }
+
+        /* 拖动滑轨时的「透视模式」：把遮罩与面板整体隐形，只留正在拖动的那条滑轨，
+           调宽度的同时能直接看到对话区真实宽度。开关由 JS 控制在
+           #ds-control-panel-overlay.ds-peek + .ds-peek-target 上，松开即整体复原。 */
+        #ds-control-panel-overlay.ds-peek {
+            background: transparent !important;
+            -webkit-backdrop-filter: none !important;
+            backdrop-filter: none !important;
+        }
+        #ds-control-panel-overlay.ds-peek .ds-panel,
+        #ds-control-panel-overlay.ds-peek .ds-p-sidebar,
+        #ds-control-panel-overlay.ds-peek .ds-p-main,
+        #ds-control-panel-overlay.ds-peek .ds-p-topbar {
+            background: none !important;
+            border-color: transparent !important;
+            box-shadow: none !important;
+        }
+        /* 只关可见性、保留布局：滑轨仍停在原位，拖动中的指针不会因重排而脱手 */
+        #ds-control-panel-overlay.ds-peek .ds-panel,
+        #ds-control-panel-overlay.ds-peek .ds-panel * { visibility: hidden; }
+        #ds-control-panel-overlay.ds-peek .ds-panel .ds-peek-target,
+        #ds-control-panel-overlay.ds-peek .ds-panel .ds-peek-target * { visibility: visible; }
+        /* 悬浮滑轨自身补一层底，落在任意页面内容上都能看清。
+           不给 padding：按下瞬间改盒子尺寸会让滑轨跳一下，改用不占布局的光晕。 */
+        #ds-control-panel-overlay.ds-peek .ds-peek-target {
+            background: var(--dst-card); border-radius: 999px;
+            box-shadow: 0 0 0 8px var(--dst-card), var(--dsp-shadow-sm);
+        }
+
+        /* 自定义下拉（深浅自适应）—— 描边/圆角/焦点环与弹窗控件同源 */
+        .ds-custom-select { position: relative; min-width: 178px; }
+        .ds-custom-select-trigger {
+            width: 100%; padding: 9px 30px 9px 12px;
+            border: 1px solid var(--dst-line); border-radius: var(--dst-control-radius);
+            background: var(--dst-card); color: var(--dst-fg);
+            font-size: 14px; font-family: inherit; cursor: pointer;
+            text-align: left; outline: none;
+            transition: border-color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1);
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23888888' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+            background-repeat: no-repeat; background-position: right 11px center;
+            -webkit-appearance: none; appearance: none;
+        }
+        .ds-custom-select-trigger:focus { border-color: var(--dst-accent); box-shadow: 0 0 0 3px var(--dsp-ring); }
+        .ds-custom-select-dropdown {
+            position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 10002;
+            background: var(--dst-card); border: 1px solid var(--dst-line);
+            border-radius: var(--dst-control-radius); overflow: hidden;
+            box-shadow: var(--dsp-shadow-sm), 0 8px 20px -12px rgba(0, 0, 0, .3);
+            max-height: 210px; overflow-y: auto;
+        }
+        /* 向上展开（下方空间不足时由 JS 加类）—— 避免被滚动容器裁掉 */
+        .ds-custom-select-dropdown.drop-up { top: auto; bottom: calc(100% + 6px); }
+        .ds-custom-select-option {
+            display: block; width: 100%; border: none; background: transparent; text-align: left; font-family: inherit;
+            padding: 9px 12px; font-size: 14px; cursor: pointer;
+            color: var(--dst-fg); transition: background-color 120ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-custom-select-option:hover { background: var(--dst-soft); }
+        .ds-custom-select-option:focus-visible { outline: 2px solid var(--dst-fg); outline-offset: -3px; }
+        .ds-custom-select-option.active { background: var(--dst-hover); font-weight: 600; }

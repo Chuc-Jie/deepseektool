@@ -1,5 +1,9 @@
 # 双端源码
 
+清单中单个 CSS 路径独立注入，非空 CSS 数组按列出顺序拼接后注入一次。每个片段都参与构建监听。调整顺序会影响层叠，尤其要保留响应式覆盖的位置。
+
+`ui/theme.css` 保留基础面板样式和扩展弹窗共用的主题变量，提取范围由 `@theme-start` 和 `@theme-end` 标记。设置控件放在 `ui/settings/`，功能样式放在对应的 `features/` 子目录。
+
 `modules.json` 是组装顺序。首项 `metadata.txt` 保存用户脚本声明，版本与扩展 manifest 保持一致。JS 片段共享一个严格模式闭包，不是可单独 import 的 ES 模块。CSS 由组装器包装为 GM_addStyle。
 
 - 在 `core/config.js` 的 `settings` 中声明默认值、校验规则和内存赋值。新增条目自动参与恢复默认，文件夹数据等需要保留的用户内容应单独存储。

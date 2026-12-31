@@ -1,0 +1,26 @@
+        /* 代码块折叠 */
+        .ds-fold-btn {
+            background: transparent; border: none; border-radius: 12px;
+            font-size: 13px; padding: 4px 8px; cursor: pointer;
+            transition: all 0.2s; font-family: system-ui, sans-serif;
+            user-select: none; display: inline-flex; align-items: center; gap: 2px;
+            opacity: 0.7;
+        }
+        .ds-fold-btn:hover { background: rgba(128,128,128,0.2); opacity: 1; }
+        .ds-fold-btn .fold-icon { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
+        .ds-fold-btn svg { width: 20px; height: 20px; display: block; }
+        /* 代码块「导出为图片」按钮：沿用折叠按钮的视觉规范，保证同排观感一致 */
+        .ds-code-export-btn {
+            background: transparent; border: none; border-radius: 12px;
+            font-size: 13px; padding: 4px 8px; cursor: pointer;
+            transition: all 0.2s; font-family: system-ui, sans-serif;
+            user-select: none; display: inline-flex; align-items: center; gap: 2px;
+            opacity: 0.7;
+        }
+        .ds-code-export-btn:hover { background: rgba(128,128,128,0.2); opacity: 1; }
+        .ds-code-export-btn .export-icon { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
+        .ds-code-export-btn svg { width: 20px; height: 20px; display: block; }
+        /* 对话导出勾选态下整体隐藏，避免与勾选交互互相干扰（与 .table-internal-buttons 同策略） */
+        .ds-md-selection-active .ds-code-export-btn { display: none !important; }
+        pre.ds-fold-hidden { display: none !important; }
+        pre.ds-fold-preview { max-height: var(--ds-fold-limit) !important; overflow: hidden !important; }

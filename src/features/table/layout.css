@@ -1,0 +1,90 @@
+        /* 表格样式 — 公共布局（不涉及颜色，所有模式共用） */
+        .ds-markdown table {
+            opacity: 0;  /* 初始透明，JS 完成处理后再显示，消除闪烁 */
+            transition: opacity 0.12s ease-in;
+            table-layout: fixed;
+            /* 宽度交给 JS 按列宽策略写内联 px；这里的 100% 只是首帧兜底。
+               不能加 !important —— 否则会盖掉紧凑 / 横向滚动模式所需的 px 宽度 */
+            width: 100%; border-collapse: separate !important;
+            border-spacing: 0 !important; margin: 1em 0 !important;
+            border-radius: 12px !important; overflow: hidden !important;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05) !important; position: relative;
+        }
+        .ds-markdown th, .ds-markdown td {
+            padding: 12px 16px !important;
+            vertical-align: top !important; font-size: 14px !important; line-height: 1.5 !important;
+        }
+        .ds-markdown th {
+            font-weight: 600 !important; letter-spacing: 0.02em !important;
+        }
+        /* 表头对齐：仅当用户显式选择「水平居中」时接管；默认不写 text-align，
+           保留 Markdown 的 :--: / --: 语义（右对齐数字列等）。 */
+        html.ds-table-head-center .ds-markdown th {
+            text-align: center !important;
+        }
+        .ds-markdown tbody tr { transition: background-color 0.2s !important; }
+        /* 横向滚动条 —— 按官网的两代容器分别处理。
+           ① 新结构 .markdown-table-wrapper：表格专用容器、纵向不溢出，用的是**原生**滚动条
+              （实测 15px），可以直接用 ::-webkit-scrollbar 美化（只声明 height，不声明 width）。
+           ② 老结构 .ds-scroll-area：官网已设 scrollbar-width:none 隐藏原生条，并自绘
+              .ds-scroll-area__horizontal-bar（8px，默认全透明）。这里只给它上色，
+              **绝不能**在这个容器上写 ::-webkit-scrollbar（会唤醒被隐藏的原生条，实测 0 → 15px）。 */
+        .ds-table-scroll-wrapper::-webkit-scrollbar { height: 10px; }
+        .ds-table-scroll-wrapper::-webkit-scrollbar-track { background: transparent; }
+        .ds-table-scroll-wrapper::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+        .ds-table-scroll-wrapper::-webkit-scrollbar-corner { background: transparent; }
+        .ds-table-scroll-wrapper::-webkit-scrollbar-thumb {
+            background: rgba(128,128,128,0.34);
+            border-radius: 999px;
+            border: 2px solid transparent;
+            background-clip: padding-box;
+        }
+        .ds-table-scroll-wrapper:hover::-webkit-scrollbar-thumb {
+            background: rgba(128,128,128,0.52); background-clip: padding-box;
+        }
+        .ds-table-scroll-wrapper::-webkit-scrollbar-thumb:active {
+            background: rgba(79,70,229,0.62); background-clip: padding-box;
+        }
+
+        /* 老结构的滚动宿主：官网用「padding-left 490.5px + margin-left -490.5px」做「全出血」，
+           让宽表格可以滚进左右留白。但 **padding 属于滚动容器的可视区**，滚进去的内容不会被裁掉
+           ⇒ 表格会画在正文之外的留白上（实测滚 300px 时表格左缘在 451px，而正文左边界 751px，
+           看起来像浮在留白/顶层）。这里把 padding 与 margin 归零，让 overflow 的裁剪边界回到
+           正文宽度：滚动时左侧滚出的部分被裁掉、右侧才进入，与普通滚动一致。
+           只在溢出表格的宿主上生效（不溢出时不加这个类），不影响「紧凑」表格。 */
+        .ds-table-scroll-host {
+            padding-left: 0 !important;
+            padding-right: 0 !important;
+            margin-left: 0 !important;
+        }
+
+        /* 老结构的自绘横向条：官网把它做成「全透明热区」—— background 为透明，条本身仍占位、
+           可拖拽，只是看不见（display 由官网按是否溢出控制，overflow 时是 block）。
+           ⚠ 不要无条件上色：那会把「隐形热区」变成一条常显的灰条横贯正文
+           （实测 3 个溢出表格的 bar 全部 display:block，上色后像一条浮在表格下方的装饰线）。
+           正确做法：平时沿用官网的透明，仅在悬停 / 聚焦该滚动容器时才显形。
+           ⚠ 本文件的 CSS 都在 GM_addStyle 的模板字面量里 —— 注释中不能出现反引号，否则会截断模板串。 */
+        .ds-table-scroll-host .ds-scroll-area__horizontal-bar {
+            border-radius: 999px !important;
+            transition: background-color 0.18s ease;
+            /* 溢出时常显一层极淡底色，提示「可横向滚动」；悬停 / 聚焦加深。
+               历史版本完全透明，导致窄屏下表格被裁却没有任何可滚动提示。 */
+            background: rgba(128,128,128,0.12) !important;
+        }
+        .ds-table-scroll-host:hover .ds-scroll-area__horizontal-bar,
+        .ds-table-scroll-host:focus-within .ds-scroll-area__horizontal-bar {
+            background: rgba(128,128,128,0.34) !important;
+        }
+        .ds-table-scroll-host .ds-scroll-area__horizontal-bar:active {
+            background: rgba(79,70,229,0.62) !important;
+        }
+
+        @media screen {
+            .ds-markdown thead.ds-follow-head {
+                position: relative; z-index: 2;
+                transform: translateY(var(--ds-head-y));
+                background: #fff;
+                box-shadow: 0 2px 4px rgba(0,0,0,.09);
+            }
+            body.dark .ds-markdown thead.ds-follow-head { background: #212121; }
+        }

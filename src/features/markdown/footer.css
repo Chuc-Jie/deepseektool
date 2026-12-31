@@ -1,0 +1,39 @@
+        /* 页脚：左侧选项区 / 右侧动作区 */
+        .ds-md-dlg-footer {
+            display: flex; align-items: center; justify-content: space-between; gap: 12px;
+            padding: 8px 32px 24px; flex-wrap: wrap;
+        }
+        .ds-md-footer-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+        .ds-md-remember {
+            display: inline-flex; align-items: center; gap: 8px; padding: 5px 0;
+            font-size: 12px; font-weight: 500; line-height: 1.35; color: var(--ds-md-tertiary); cursor: pointer;
+        }
+        .ds-md-remember[hidden] { display: none; }
+        .ds-md-remember input {
+            width: 16px; height: 16px; flex: none; margin: 0; cursor: pointer;
+            accent-color: var(--ds-md-accent);
+        }
+        .ds-md-dlg-actions[hidden] { display: none; }
+        .ds-md-dlg-cancel {
+            font: inherit; font-size: 14px; font-weight: 600;
+            padding: 10px 36px; border-radius: 12px; cursor: pointer;
+            border: 1px solid var(--ds-md-border);
+            background: var(--ds-md-surface-2); color: var(--ds-md-sub);
+            transition: background-color 120ms cubic-bezier(.2, 0, 0, 1), border-color 120ms cubic-bezier(.2, 0, 0, 1), color 120ms cubic-bezier(.2, 0, 0, 1), transform 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-md-dlg-cancel:hover {
+            border-color: var(--ds-md-border-strong); color: var(--ds-md-text);
+            transform: translateY(-1px); box-shadow: var(--ds-md-shadow-xs);
+        }
+        .ds-md-dlg-cancel:active { transform: translateY(0); }
+        .ds-md-dlg-cancel:focus, .ds-md-dlg-cancel:focus-visible { outline: 0; }
+
+        /* 窄屏（≤640px）：页脚纵向、模板大卡单列（两列格式卡在 340px 宽度内仍可并排） */
+        @media (max-width: 640px) {
+            .ds-md-dlg-header { padding: 16px 18px; }
+            .ds-md-dlg-body { padding: 10px 18px 22px; }
+            .ds-md-dlg-footer { padding: 6px 18px 18px; flex-direction: column; align-items: stretch; }
+            .ds-md-dlg-actions { display: flex; justify-content: center; }
+            .ds-md-fmt-btn { padding: 20px 14px; }
+            .ds-md-template-options { grid-template-columns: 1fr; }
+        }

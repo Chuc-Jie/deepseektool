@@ -1,0 +1,34 @@
+        /* 底部操作条 */
+        .ds-p-footer {
+            flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+            padding: 16px 32px; border-top: 1px solid var(--dst-line);
+            background: var(--dst-bg);
+        }
+        .ds-p-reset {
+            background: transparent; border: none; padding: 8px 0; font-family: inherit;
+            font-size: 12.5px; color: var(--dst-muted); cursor: pointer;
+            user-select: none; -webkit-user-select: none; transition: color .15s;
+        }
+        .ds-p-reset:hover { color: var(--dst-accent); }
+        .ds-p-btn {
+            padding: 10px 26px; border: 1px solid var(--dst-accent); border-radius: var(--dst-control-radius);
+            background: var(--dst-accent); color: var(--dst-on-accent);
+            font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer;
+            box-shadow: var(--dsp-shadow-xs);
+            transition: background-color 120ms cubic-bezier(.2, 0, 0, 1), border-color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1), transform 120ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-p-btn:hover { background: var(--dsp-accent-deep); border-color: var(--dsp-accent-deep); box-shadow: var(--dsp-shadow-sm); transform: translateY(-1px); }
+        .ds-p-btn:active { transform: translateY(0); box-shadow: var(--dsp-shadow-xs); }
+        .ds-p-btn:focus, .ds-p-btn:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--dsp-ring); }
+
+        /* 对话导出：设置页内的执行按钮（次级描边按钮，与弹窗 .ds-md-dlg-cancel 同圆角/同缓动） */
+        .ds-md-export-run {
+            padding: 9px 18px; border: 1px solid var(--dst-accent); border-radius: var(--dst-control-radius);
+            background: transparent; color: var(--dst-accent);
+            font-size: 14px; font-weight: 600; font-family: inherit; cursor: pointer;
+            transition: background-color 120ms cubic-bezier(.2, 0, 0, 1), color 120ms cubic-bezier(.2, 0, 0, 1), box-shadow 120ms cubic-bezier(.2, 0, 0, 1), transform 120ms cubic-bezier(.2, 0, 0, 1);
+            white-space: nowrap;
+        }
+        .ds-md-export-run:hover { background: var(--dst-accent); color: var(--dst-on-accent); box-shadow: var(--dsp-shadow-xs); transform: translateY(-1px); }
+        .ds-md-export-run:active { transform: translateY(0); }
+        .ds-md-export-run:focus, .ds-md-export-run:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--dsp-ring); }

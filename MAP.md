@@ -1,5 +1,7 @@
 # DeepSeek 功能增强工具箱 — 代码地图（MAP）
 
+页面样式按 `src/modules.json` 顺序注入。共享主题见 `src/ui/theme.css`，设置面板见 `src/ui/settings/`，代码折叠、代码图片导出、对话导出和表格样式与各自功能源码同目录。清单中的 CSS 数组共用一次注入。
+
 > 依据 `deepseektool.user.js`（@version 5.11.0）实际代码整理，描述模块划分、数据流与运行时调度。
 
 当前开发入口为 `src/modules.json`，运行 `npm run build` 生成脚本与扩展。`core/lifecycle.js` 统一分发生命周期与设置变化，`core/observer.js` 分发增量变更。`ui/width-handles.js` 管理聊天区拖动，`features/table/follow.js` 协调长表表头与按钮。下文旧版调度细节仅供历史参考，以 `src/` 为准。

@@ -1,0 +1,13 @@
+        /* 代码块背景加深 — 浅色主题专用（html.ds-code-bg + 强度档位类） */
+        html.ds-code-bg.ds-code-bg-1 { --ds-code-bg: #f3f4f6; --ds-code-bg-line: #e5e8ec; }
+        html.ds-code-bg.ds-code-bg-2 { --ds-code-bg: #eef1f5; --ds-code-bg-line: #dde3e9; }
+        html.ds-code-bg.ds-code-bg-3 { --ds-code-bg: #e9edf2; --ds-code-bg-line: #d8dfe7; }
+        html.ds-code-bg body:not(.dark) .md-code-block,
+        html.ds-code-bg body:not(.dark) .md-code-block .md-code-block-banner-wrap,
+        html.ds-code-bg body:not(.dark) .md-code-block .md-code-block-banner {
+            background: var(--ds-code-bg) !important;
+        }
+        /* 顶部语言/工具条与代码区同色，补一条底部分隔线消除白条割裂 */
+        html.ds-code-bg body:not(.dark) .md-code-block .md-code-block-banner-wrap {
+            border-bottom: 1px solid var(--ds-code-bg-line) !important;
+        }

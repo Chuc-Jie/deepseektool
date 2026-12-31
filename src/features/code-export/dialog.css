@@ -1,0 +1,95 @@
+        /* ==================== 代码块导出为图片 — 弹窗 ====================
+           复用脚本弹窗主题令牌 --ds-md-*（其定义在 body 上、含深色覆盖，见上方说明）。
+           这里只定义本功能自己的类名与布局，不重复定义色板。 */
+        @keyframes dsCiOverlayIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes dsCiDialogIn { from { opacity: 0; transform: scale(.94) translateY(16px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+        .ds-ci-modal {
+            position: fixed; inset: 0; z-index: 10000;
+            display: flex; align-items: center; justify-content: center;
+            background: var(--ds-md-overlay);
+            -webkit-backdrop-filter: saturate(160%) blur(4px);
+            backdrop-filter: saturate(160%) blur(4px);
+            animation: dsCiOverlayIn 180ms cubic-bezier(.2, 0, 0, 1) forwards;
+        }
+        .ds-ci-dialog {
+            width: 92%; max-width: 900px; max-height: 86vh;
+            display: flex; flex-direction: column; overflow: hidden;
+            background: var(--ds-md-surface);
+            border: 1px solid var(--ds-md-border);
+            border-radius: 24px;
+            box-shadow: var(--ds-md-shadow-xs);
+            animation: dsCiDialogIn 280ms cubic-bezier(.16, 1, .3, 1) forwards;
+            font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            color: var(--ds-md-text);
+        }
+        .ds-ci-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 28px 6px; }
+        .ds-ci-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: .1px; }
+        .ds-ci-close {
+            width: 32px; height: 32px; display: grid; place-items: center; flex: none;
+            border: 0; background: transparent; cursor: pointer; padding: 0;
+            font-size: 15px; line-height: 1; color: var(--ds-md-sub); border-radius: 8px;
+            transition: background-color 120ms cubic-bezier(.2,0,0,1), color 120ms cubic-bezier(.2,0,0,1);
+        }
+        .ds-ci-close:hover { background: var(--ds-md-surface-2); color: var(--ds-md-text); }
+        .ds-ci-body { padding: 6px 28px 0; overflow-y: auto; flex: 1; min-height: 0; }
+
+        /* 预览区：等比缩放到容器内（缩放由 renderPreview 直接作用于 .ds-shot-root 与包裹层，无需额外类） */
+        .ds-ci-preview-wrap {
+            display: flex; align-items: center; justify-content: center;
+            padding: 18px; border-radius: 14px; min-height: 170px;
+            background: var(--ds-md-surface-2); border: 1px solid var(--ds-md-border);
+            overflow: hidden;
+        }
+
+        /* 选项区（两列） */
+        .ds-ci-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 22px; padding: 18px 0 4px; }
+        .ds-ci-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+        .ds-ci-field.is-wide { grid-column: 1 / -1; }
+        .ds-ci-label { font-size: 12px; font-weight: 600; color: var(--ds-md-sub); letter-spacing: .02em; }
+        .ds-ci-seg {
+            display: inline-flex; gap: 4px; padding: 3px; width: fit-content;
+            border-radius: 10px; background: var(--ds-md-surface-2); border: 1px solid var(--ds-md-border);
+        }
+        .ds-ci-seg-btn {
+            border: 0; background: transparent; padding: 5px 12px; border-radius: 8px;
+            cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; color: var(--ds-md-sub);
+            transition: background-color 140ms cubic-bezier(.2,0,0,1), color 140ms cubic-bezier(.2,0,0,1);
+        }
+        .ds-ci-seg-btn:hover { color: var(--ds-md-text); }
+        .ds-ci-seg-btn.is-active { background: var(--ds-md-accent); color: #fff; }
+
+        /* 背景色板 */
+        .ds-ci-sw-row { display: flex; flex-wrap: wrap; gap: 8px; }
+        .ds-ci-sw {
+            width: 36px; height: 26px; padding: 0; border-radius: 8px; cursor: pointer;
+            border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(128,128,128,.28);
+            transition: border-color 140ms cubic-bezier(.2,0,0,1), transform 140ms;
+        }
+        .ds-ci-sw:hover { transform: translateY(-1px); }
+        .ds-ci-sw.is-active { border-color: var(--ds-md-accent); }
+        .ds-ci-sw.is-transparent { background: repeating-conic-gradient(#c9c9c9 0 25%, #ffffff 0 50%) 50% / 12px 12px; }
+
+        /* 滑块 */
+        .ds-ci-range { display: flex; align-items: center; gap: 10px; }
+        .ds-ci-range input[type=range] { flex: 1; min-width: 0; accent-color: var(--ds-md-accent); }
+        .ds-ci-range-val { font-size: 12px; color: var(--ds-md-sub); min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
+
+        /* 开关 */
+        .ds-ci-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--ds-md-text); }
+        .ds-ci-switch input { width: 16px; height: 16px; accent-color: var(--ds-md-accent); cursor: pointer; }
+        .ds-ci-toggles { display: flex; flex-wrap: wrap; gap: 18px; }
+
+        /* 页脚 */
+        .ds-ci-footer {
+            display: flex; justify-content: flex-end; align-items: center; gap: 10px;
+            padding: 16px 28px 20px; margin-top: 12px; border-top: 1px solid var(--ds-md-border);
+        }
+        .ds-ci-btn {
+            border: 1px solid var(--ds-md-border); background: var(--ds-md-surface-2); color: var(--ds-md-text);
+            font: inherit; font-size: 14px; font-weight: 600; padding: 9px 18px; border-radius: 10px; cursor: pointer;
+            transition: border-color 140ms cubic-bezier(.2,0,0,1), background-color 140ms, filter 140ms, opacity 140ms;
+        }
+        .ds-ci-btn:hover { border-color: var(--ds-md-accent); }
+        .ds-ci-btn.primary { background: var(--ds-md-accent); border-color: var(--ds-md-accent); color: #fff; }
+        .ds-ci-btn.primary:hover { filter: brightness(1.06); }
+        .ds-ci-btn:disabled { opacity: .55; cursor: default; }

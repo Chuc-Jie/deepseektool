@@ -1,0 +1,62 @@
+        /* 导出按钮 — 公共布局（left/top 由 JS 按表格几何设置，悬浮在表格右下角之外） */
+        .table-internal-buttons {
+            position: absolute;
+            display: flex; flex-direction: column; gap: 8px; z-index: 10;
+            /* 左侧 12px 既是视觉间隙，也是**悬停桥接区**：
+               按钮在表格之外，鼠标穿过间隙时若没有这块 padding 就会丢失悬停、按钮消失 */
+            padding-left: 12px;
+            opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0.2s;
+            pointer-events: none;
+        }
+        /* 显隐由 JS 合并「表格悬停」与「按钮组悬停」两个域后加类，见 bindTableButtonHover */
+        .table-internal-buttons.is-visible { opacity: 1; visibility: visible; pointer-events: auto; }
+        /* 恒显开关：开启后导出按钮始终可见，不再依赖悬停 */
+        html.ds-export-always .table-internal-buttons { opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; }
+        .internal-export-btn {
+            width: 32px; height: 32px; border-radius: 8px;
+            cursor: pointer; display: flex; align-items: center; justify-content: center;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.1); transition: all 0.2s; font-size: 16px;
+            position: relative;
+        }
+        .internal-export-btn:active { transform: scale(0.98); }
+        .internal-export-btn .export-btn-ic { width: 16px; height: 16px; display: block; pointer-events: none; }
+        .internal-export-btn::after {
+            content: attr(data-tooltip); position: absolute; right: 40px; top: 50%;
+            transform: translateY(-50%); font-size: 12px; padding: 4px 8px; border-radius: 6px;
+            white-space: nowrap; opacity: 0; visibility: hidden; transition: 0.1s;
+            pointer-events: none;
+        }
+        .internal-export-btn:hover::after { opacity: 1; visibility: visible; }
+
+        /* 导出按钮 — Plan A 自动 */
+        html.ds-table-auto .internal-export-btn {
+            background: rgba(128,128,128,0.12); border: 1px solid rgba(128,128,128,0.24);
+        }
+        html.ds-table-auto .internal-export-btn:hover {
+            background: rgba(128,128,128,0.2); border-color: rgba(128,128,128,0.36);
+        }
+        html.ds-table-auto .internal-export-btn::after {
+            background: rgba(0,0,0,0.82); color: white;
+        }
+
+        /* 导出按钮 — Plan B 浅色 */
+        html.ds-table-dual body:not(.dark) .internal-export-btn {
+            background: rgba(255,255,255,0.95); border: 1px solid #e2e8f0;
+        }
+        html.ds-table-dual body:not(.dark) .internal-export-btn:hover {
+            background: #fff; border-color: #cbd5e1;
+        }
+        html.ds-table-dual body:not(.dark) .internal-export-btn::after {
+            background: #1f2937; color: white;
+        }
+
+        /* 导出按钮 — Plan B 深色 */
+        html.ds-table-dual body.dark .internal-export-btn {
+            background: rgba(45,45,58,0.95); border: 1px solid #3d3d4a;
+        }
+        html.ds-table-dual body.dark .internal-export-btn:hover {
+            background: #3d3d4a; border-color: #5d5d6a;
+        }
+        html.ds-table-dual body.dark .internal-export-btn::after {
+            background: #e4e4e8; color: #1a1a22;
+        }

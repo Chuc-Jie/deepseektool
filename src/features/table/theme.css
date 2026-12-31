@@ -1,0 +1,47 @@
+        /* === Plan A：透明叠加色（自动适应浅色/深色） === */
+        html.ds-table-auto .ds-markdown th,
+        html.ds-table-auto .ds-markdown td {
+            border: 1px solid rgba(128,128,128,0.2) !important;
+        }
+        html.ds-table-auto .ds-markdown th {
+            background: rgba(128,128,128,0.08) !important;
+            border-bottom: 1px solid rgba(128,128,128,0.2) !important;
+        }
+        html.ds-table-auto .ds-markdown tbody tr:nth-child(even) {
+            background-color: rgba(128,128,128,0.04) !important;
+        }
+        html.ds-table-auto .ds-markdown tbody tr:hover {
+            background-color: rgba(79,70,229,0.06) !important;
+        }
+
+        /* === Plan B 浅色模式 === */
+        html.ds-table-dual body:not(.dark) .ds-markdown th,
+        html.ds-table-dual body:not(.dark) .ds-markdown td {
+            border: 1px solid #e5e7eb !important;
+        }
+        html.ds-table-dual body:not(.dark) .ds-markdown th {
+            background: #f3f4f6 !important;
+            border-bottom: 1px solid #e5e7eb !important; color: #1f2937 !important;
+        }
+        html.ds-table-dual body:not(.dark) .ds-markdown tbody tr:nth-child(even) {
+            background-color: #fafafa !important;
+        }
+        html.ds-table-dual body:not(.dark) .ds-markdown tbody tr:hover {
+            background-color: #eff6ff !important;
+        }
+
+        /* === Plan B 深色模式 === */
+        html.ds-table-dual body.dark .ds-markdown th,
+        html.ds-table-dual body.dark .ds-markdown td {
+            border: 1px solid #2d2d3d !important;
+        }
+        html.ds-table-dual body.dark .ds-markdown th {
+            background: #1e1e2d !important;
+            border-bottom: 1px solid #2d2d3d !important; color: #e4e4e8 !important;
+        }
+        html.ds-table-dual body.dark .ds-markdown tbody tr:nth-child(even) {
+            background-color: rgba(255,255,255,0.03) !important;
+        }
+        html.ds-table-dual body.dark .ds-markdown tbody tr:hover {
+            background-color: rgba(79,70,229,0.1) !important;
+        }

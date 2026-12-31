@@ -1,0 +1,47 @@
+        /* ===== 页面内设置入口（右下角悬浮按钮） =====
+           位置与常见悬浮设置按钮一致：right 48 / bottom 25、38×38；
+           宽屏落在输入区右侧留白，窄屏与输入区相交时由 JS 移到输入区上方。 */
+        .ds-settings-fab {
+            position: fixed;
+            right: calc(48px + env(safe-area-inset-right, 0px));
+            bottom: calc(25px + env(safe-area-inset-bottom, 0px));
+            z-index: 10000;
+            box-sizing: border-box;
+            width: 38px; height: 38px; padding: 0;
+            display: inline-grid; place-items: center;
+            border: 1px solid var(--dst-line);
+            border-radius: 12px;
+            background: var(--dst-card);
+            color: var(--dst-fg);
+            box-shadow: 0 2px 8px #0002;
+            cursor: pointer;
+            transition: transform 180ms cubic-bezier(.2, 0, 0, 1),
+                        border-color 180ms cubic-bezier(.2, 0, 0, 1),
+                        box-shadow 180ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-settings-fab:hover { transform: translateY(-1px); border-color: var(--dst-muted); }
+        .ds-settings-fab:active { transform: translateY(0); }
+        .ds-settings-fab:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--dst-muted); }
+        .ds-settings-fab svg { width: 18px; height: 18px; display: block; }
+        /* 作者样式的 display 会覆盖 UA 的 [hidden]，必须显式声明 */
+        .ds-settings-fab[hidden] { display: none !important; }
+        /* 悬浮提示：贴在按钮左侧，不遮挡页面内容 */
+        .ds-settings-fab::after {
+            content: attr(data-tooltip);
+            position: absolute; right: calc(100% + 10px); top: 50%;
+            padding: 5px 9px; border-radius: 8px;
+            background: var(--dst-accent); color: var(--dst-on-accent);
+            font: 500 12px/1.35 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            white-space: nowrap; pointer-events: none;
+            opacity: 0; visibility: hidden;
+            transform: translateY(-50%) translateX(4px);
+            transition: opacity 180ms cubic-bezier(.2, 0, 0, 1),
+                        visibility 180ms cubic-bezier(.2, 0, 0, 1),
+                        transform 180ms cubic-bezier(.2, 0, 0, 1);
+        }
+        .ds-settings-fab:hover::after,
+        .ds-settings-fab:focus-visible::after {
+            opacity: 1; visibility: visible; transform: translateY(-50%) translateX(0);
+        }
+        /* 勾选态下隐藏，与表格 / 代码块按钮同策略 */
+        .ds-md-selection-active .ds-settings-fab { display: none !important; }
