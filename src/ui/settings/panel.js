@@ -16,14 +16,11 @@
         const panel = document.createElement('div');
         panel.className = 'ds-panel';
 
-        // 统一关闭：移除遮罩并恢复右下角设置入口（测试 harness 不含 FAB 函数，用 typeof 守卫）
         const closeOverlay = () => {
             if (document.getElementById(overlay.id) !== overlay) return;
             overlay.remove();
             _panelDepWatchers.length = 0;
-            const fab = document.getElementById('ds-settings-fab');
-            if (fab) fab.hidden = false;
-            if (typeof scheduleSettingsFabPosition === 'function') scheduleSettingsFabPosition();
+            runtime.dispatch('onPanelVisibilityChange', false);
         };
 
         /* ===== 左侧导航 ===== */
@@ -485,8 +482,7 @@
         });
 
         function mountOverlay() {
-            const settingsFab = document.getElementById('ds-settings-fab');
-            if (settingsFab) settingsFab.hidden = true;
+            runtime.dispatch('onPanelVisibilityChange', true);
             overlay.appendChild(panel);
             document.body.appendChild(overlay);
             overlay.addEventListener('click', e => {

@@ -15,5 +15,6 @@
 - `features/folder/index.js` 统一管理启停。文件夹数据通过 `store.js` 修改，原生侧栏适配放在 `sidebar.js`，刷新由 `scheduler.js` 合并调度。
 - `features/markdown/index.js` 组装对话导出，保留 `mdExportUnit` 入口。新增模块在 `modules.json` 里放到入口之前。记录缓存归 `records.js` 管理，选择状态归 `selection.js` 管理，确认导出时先复制选中键再退出选择。
 - `ui/` 包含样式、入口、设置与公共控件。各功能先注册，主入口最后启动观察器。
+- `core/composer.js` 管理输入框缓存和尺寸监听。回复提醒通过 `composer.locate()` 获取输入框与容器，表格、宽度拖柄和悬浮按钮通过 `onComposerResize(host)` 接收更新。面板通过 `onPanelVisibilityChange(open)` 通知开关状态，关闭时重新测量输入区。
 
 修改后运行 `npm run build`，提交源码和根目录用户脚本，不提交 dist。`npm run check:user` 校验同步，`node tests/lifecycle.mjs` 验证异常隔离与清理，浏览器回归见 tests/README.md。

@@ -12,8 +12,10 @@ const context = { runtime: { register: f => { hook = f; } }, console,
     document: { hidden: true, querySelectorAll: () => [tail] },
     setTimeout(fn) { tick = fn; return 1; }, clearTimeout() { tick = null; },
     notifyOnDone: false, IS_EXTENSION_INSTANCE: false, STORAGE_NOTIFY_DONE: 'deepseek_notify_done',
-    GM_notification: o => sent.push(o.text), findComposerInput: () => connected && { value: '' },
-    findComposerContainer: () => ({ querySelector: () => send }),
+    GM_notification: o => sent.push(o.text),
+    composer: {
+        locate: () => connected ? { input: { value: '' }, host: { querySelector: () => send } } : {},
+    },
     chrome: { runtime: { sendMessage: async o => sent.push(o.type) } },
 };
 vm.runInNewContext(read('src/features/reply-reminder.js'), context);

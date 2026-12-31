@@ -314,14 +314,11 @@
         const panel = document.createElement('div');
         panel.className = 'ds-panel';
 
-        // 统一关闭：移除遮罩并恢复右下角设置入口（测试 harness 不含 FAB 函数，用 typeof 守卫）
         const closeOverlay = () => {
             if (document.getElementById(overlay.id) !== overlay) return;
             overlay.remove();
             _panelDepWatchers.length = 0;
-            const fab = document.getElementById('ds-settings-fab');
-            if (fab) fab.hidden = false;
-            if (typeof scheduleSettingsFabPosition === 'function') scheduleSettingsFabPosition();
+            runtime.dispatch('onPanelVisibilityChange', false);
         };
 
         /* ===== 左侧导航 ===== */
@@ -783,8 +780,7 @@
         });
 
         function mountOverlay() {
-            const settingsFab = document.getElementById('ds-settings-fab');
-            if (settingsFab) settingsFab.hidden = true;
+            runtime.dispatch('onPanelVisibilityChange', true);
             overlay.appendChild(panel);
             document.body.appendChild(overlay);
             overlay.addEventListener('click', e => {
@@ -8617,6 +8613,99 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         return createCodeImageDialog(source, theme, preferences, renderer, output);
     })();
 
+    // 输入区定位与尺寸监听由各功能共享。
+    const composer = (() => {
+        let frame = 0;
+        // 取最靠底部、面积最大的可见输入框作为定锚点（排除面板 / 弹窗内的输入控件）
+        const COMPOSER_SELECTOR = 'textarea, [contenteditable="true"], [role="textbox"]';
+        let composerInput = null;
+        let composerResize = null;
+        function findComposerInput() {
+            if (composerInput?.isConnected && composerInput.getClientRects().length) return composerInput;
+            const nodes = document.querySelectorAll(COMPOSER_SELECTOR);
+            let best = null;
+            let bestScore = -Infinity;
+            for (let i = 0; i < nodes.length; i++) {
+                const node = nodes[i];
+                if (node.closest('#ds-control-panel-overlay, #ds-settings-fab, .ds-md-modal')) continue;
+                const rect = node.getBoundingClientRect();
+                if (rect.width < 80 || rect.height < 20) continue;
+                if (rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
+                const style = window.getComputedStyle(node);
+                if (!style || style.display === 'none' || style.visibility === 'hidden') continue;
+                const score = (rect.bottom > window.innerHeight * 0.6 ? 10000 : 0)
+                    + rect.bottom + Math.min(rect.width * rect.height, 100000) / 1000;
+                if (score > bestScore) { bestScore = score; best = node; }
+            }
+            return best;
+        }
+
+        // 从输入框向上找到含操作按钮的输入区外壳（发送 / 深度思考等按钮所在容器）
+        function findComposerContainer(input) {
+            const inputRect = input.getBoundingClientRect();
+            let el = input.parentElement;
+            for (let depth = 0; el && el !== document.body && depth < 12; depth++, el = el.parentElement) {
+                const rect = el.getBoundingClientRect();
+                if (rect.height > window.innerHeight * 0.75) break;
+                if (rect.width + 1 < inputRect.width) continue;
+                if (el.querySelector('button, [role="button"]')) return el;
+            }
+            return input;
+        }
+
+        function locate() {
+            const input = findComposerInput();
+            composerInput = input;
+            const host = input && findComposerContainer(input);
+            return { input, host };
+        }
+
+        function update() {
+            const { host } = locate();
+            if (typeof ResizeObserver !== 'undefined' && host !== composerResize?.host) {
+                composerResize?.disconnect();
+                composerResize = new ResizeObserver(schedule);
+                composerResize.host = host;
+                if (host) composerResize.observe(host);
+            }
+            runtime.dispatch('onComposerResize', host);
+        }
+
+        function schedule() {
+            if (frame) return;
+            frame = requestAnimationFrame(() => {
+                frame = 0;
+                update();
+            });
+        }
+
+        runtime.register({
+            id: 'composer',
+            init(signal) {
+                schedule();
+                window.addEventListener('resize', schedule, { signal });
+                window.visualViewport?.addEventListener('resize', schedule, { signal });
+            },
+            onPanelVisibilityChange(open) {
+                if (!open) schedule();
+            },
+            onMutation({ added }) {
+                if ((composerInput && !composerInput.isConnected) || added.some(node =>
+                    node.matches(COMPOSER_SELECTOR) || (node.childElementCount && node.querySelector(COMPOSER_SELECTOR)))) {
+                    composerInput = null;
+                    schedule();
+                }
+            },
+            destroy() {
+                composerResize?.disconnect();
+                composerResize = composerInput = null;
+                cancelAnimationFrame(frame);
+                frame = 0;
+            },
+        });
+        return { locate };
+    })();
+
     // ==================== 页面内设置入口（右下角悬浮按钮） ====================
     // 位置与常见悬浮设置按钮一致：right 48 / bottom 25、38×38。
     // 宽屏时按钮落在输入区右侧留白内；窄屏（输入区接近全宽）与输入区相交时自动移到其上方，
@@ -8624,57 +8713,9 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
     const SETTINGS_FAB_SIZE = 38;
     const SETTINGS_FAB_RIGHT = 48;
     const SETTINGS_FAB_BOTTOM = 25;
-    let _settingsFabRaf = 0;
     let _settingsFabSig = '';
 
-    // 取最靠底部、面积最大的可见输入框作为定锚点（排除面板 / 弹窗内的输入控件）
-    const COMPOSER_SELECTOR = 'textarea, [contenteditable="true"], [role="textbox"]';
-    let composerInput = null;
-    let composerResize = null;
-    function findComposerInput() {
-        if (composerInput?.isConnected && composerInput.getClientRects().length) return composerInput;
-        const nodes = document.querySelectorAll(COMPOSER_SELECTOR);
-        let best = null;
-        let bestScore = -Infinity;
-        for (let i = 0; i < nodes.length; i++) {
-            const node = nodes[i];
-            if (node.closest('#ds-control-panel-overlay, #ds-settings-fab, .ds-md-modal')) continue;
-            const rect = node.getBoundingClientRect();
-            if (rect.width < 80 || rect.height < 20) continue;
-            if (rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
-            const style = window.getComputedStyle(node);
-            if (!style || style.display === 'none' || style.visibility === 'hidden') continue;
-            const score = (rect.bottom > window.innerHeight * 0.6 ? 10000 : 0)
-                + rect.bottom + Math.min(rect.width * rect.height, 100000) / 1000;
-            if (score > bestScore) { bestScore = score; best = node; }
-        }
-        return best;
-    }
-
-    // 从输入框向上找到含操作按钮的输入区外壳（发送 / 深度思考等按钮所在容器）
-    function findComposerContainer(input) {
-        const inputRect = input.getBoundingClientRect();
-        let el = input.parentElement;
-        for (let depth = 0; el && el !== document.body && depth < 12; depth++, el = el.parentElement) {
-            const rect = el.getBoundingClientRect();
-            if (rect.height > window.innerHeight * 0.75) break;
-            if (rect.width + 1 < inputRect.width) continue;
-            if (el.querySelector('button, [role="button"]')) return el;
-        }
-        return input;
-    }
-
-    function positionSettingsFab() {
-        const input = findComposerInput();
-        composerInput = input;
-        const host = input && findComposerContainer(input);
-        if (typeof ResizeObserver !== 'undefined' && host !== composerResize?.host) {
-            composerResize?.disconnect();
-            composerResize = new ResizeObserver(scheduleSettingsFabPosition);
-            composerResize.host = host;
-            if (host) composerResize.observe(host);
-        }
-        runtime.dispatch('onComposerResize', host);
+    function positionSettingsFab(host) {
         const fab = document.getElementById('ds-settings-fab');
         if (!fab || fab.hidden) return;
         const rect = host?.getBoundingClientRect();
@@ -8706,14 +8747,6 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         fab.style.bottom = Math.max(12, Math.round(vh - rect.top + 12)) + 'px';
     }
 
-    function scheduleSettingsFabPosition() {
-        if (_settingsFabRaf) return;
-        _settingsFabRaf = requestAnimationFrame(() => {
-            _settingsFabRaf = 0;
-            positionSettingsFab();
-        });
-    }
-
     function ensureSettingsFab() {
         if (!document.body) return;
         if (document.getElementById('ds-settings-fab')) return;
@@ -8738,29 +8771,17 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             openControlPanel();
         });
         document.body.appendChild(fab);
-        scheduleSettingsFabPosition();
     }
 
     runtime.register({
         id: 'launcher',
-        init(signal) {
-            ensureSettingsFab();
-            window.addEventListener('resize', scheduleSettingsFabPosition, { signal });
-            window.visualViewport?.addEventListener('resize', scheduleSettingsFabPosition, { signal });
+        init: ensureSettingsFab,
+        onComposerResize: positionSettingsFab,
+        onPanelVisibilityChange(open) {
+            const fab = document.getElementById('ds-settings-fab');
+            if (fab) fab.hidden = open;
         },
-        onMutation({ added }) {
-            if ((composerInput && !composerInput.isConnected) || added.some(node =>
-                node.matches(COMPOSER_SELECTOR) || (node.childElementCount && node.querySelector(COMPOSER_SELECTOR)))) {
-                composerInput = null;
-                scheduleSettingsFabPosition();
-            }
-        },
-        destroy() {
-            composerResize?.disconnect();
-            composerResize = composerInput = null;
-            cancelAnimationFrame(_settingsFabRaf);
-            _settingsFabRaf = 0;
-        },
+        destroy() { _settingsFabSig = ''; },
     });
 
     // PR #2：发送图标自校准。空闲时不轮询；仅生成中或有页面更新时采样。
@@ -8797,8 +8818,8 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         }
         function sample() {
             if (route !== location.pathname) reset();
-            const input = findComposerInput();
-            const send = input && findComposerContainer(input)?.querySelector('[role=button].ds-button--primary');
+            const { input, host } = composer.locate();
+            const send = host?.querySelector('[role=button].ds-button--primary');
             const now = Date.now();
             if (send) {
                 const icon = send.querySelector('svg path')?.getAttribute('d');

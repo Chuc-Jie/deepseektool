@@ -32,8 +32,8 @@
         }
         function sample() {
             if (route !== location.pathname) reset();
-            const input = findComposerInput();
-            const send = input && findComposerContainer(input)?.querySelector('[role=button].ds-button--primary');
+            const { input, host } = composer.locate();
+            const send = host?.querySelector('[role=button].ds-button--primary');
             const now = Date.now();
             if (send) {
                 const icon = send.querySelector('svg path')?.getAttribute('d');

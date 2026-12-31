@@ -78,6 +78,7 @@
   "features/code-export/output.js",
   "features/code-export/dialog.js",
   "features/code-export/index.js",
+  "core/composer.js",
   "ui/launcher.js",
   "features/reply-reminder.js",
   "core/observer.js",
