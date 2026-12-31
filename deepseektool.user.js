@@ -11,6 +11,7 @@
 // @match        https://chat.deepseek.com/*
 // @match        https://www.deepseek.com/*
 // @match        https://deepseek.com/*
+// @grant        GM_notification
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -71,6 +72,16 @@
     let enablePreviewLines = false;
     let tableButtonsEnabled = true;
     let tableButtonsAlways = false;
+    const STORAGE_THINK_DISPLAY = 'deepseek_think_display_mode';
+    const STORAGE_THINK_PREVIEW_HEIGHT = 'deepseek_think_preview_height';
+    const STORAGE_THINK_PREVIEW_MIN = 'deepseek_think_preview_min';
+    const STORAGE_TABLE_KEEP_CITATIONS = 'deepseek_export_keep_cites';
+    const STORAGE_NOTIFY_DONE = 'deepseek_notify_done';
+    let thinkDisplayMode = 'legacy';
+    let thinkPreviewHeight = 200;
+    let thinkPreviewMin = 300;
+    let tableKeepCitations = true;
+    let notifyOnDone = false;
     let autoCollapseThinking = true;
     let simulateClickThinking = true;
     let tableThemeMode = 'auto';
@@ -118,6 +129,22 @@
         }],
         [STORAGE_TABLE_BUTTONS_ENABLED, key => { tableButtonsEnabled = GM_getValue(key, true); }],
         [STORAGE_TABLE_BUTTONS_ALWAYS, key => { tableButtonsAlways = GM_getValue(key, false); }],
+        // 保留没有模式键时的旧折叠偏好；兼容 PR 早期使用的 hidden。
+        [STORAGE_THINK_DISPLAY, key => {
+            const mode = GM_getValue(key, 'legacy');
+            thinkDisplayMode = mode === 'hidden' ? 'title'
+                : normalizeEnum(key, mode, ['legacy', 'preview', 'title', 'native'], 'legacy');
+        }],
+        [STORAGE_THINK_PREVIEW_HEIGHT, key => {
+            const n = GM_getValue(key, 200);
+            thinkPreviewHeight = Number.isFinite(n) ? Math.max(80, Math.min(500, Math.round(n))) : 200;
+        }],
+        [STORAGE_THINK_PREVIEW_MIN, key => {
+            const n = GM_getValue(key, 300);
+            thinkPreviewMin = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 300;
+        }],
+        [STORAGE_TABLE_KEEP_CITATIONS, key => { tableKeepCitations = GM_getValue(key, true) !== false; }],
+        [STORAGE_NOTIFY_DONE, key => { notifyOnDone = GM_getValue(key, false) === true; }],
         [STORAGE_AUTO_COLLAPSE_THINKING, key => { autoCollapseThinking = GM_getValue(key, true); }],
         [STORAGE_SIMULATE_CLICK_THINKING, key => { simulateClickThinking = GM_getValue(key, true); }],
         [STORAGE_TABLE_THEME_MODE, key => { tableThemeMode = normalizeEnum(key, GM_getValue(key, 'auto'), ['auto', 'dual'], 'auto'); }],
@@ -171,7 +198,10 @@
             features.set(feature.id, feature);
         }
         function call(feature, hook, arg) {
-            try { feature[hook]?.(arg); }
+            try {
+                const result = feature[hook]?.(arg);
+                result?.catch?.(error => console.error(`[DS Toolbox] ${feature.id}.${hook}`, error));
+            }
             catch (error) { console.error(`[DS Toolbox] ${feature.id}.${hook}`, error); }
         }
         function dispatch(hook, arg) {
@@ -248,6 +278,7 @@
         let forwarded = null;
         function onKey(e) {
             if (e === forwarded || e.target?.tagName !== 'TEXTAREA' || e.key !== 'Enter') return;
+            if (e.isComposing || e.keyCode === 229) return;
             if (e.ctrlKey || e.metaKey) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -589,6 +620,10 @@
                     document.querySelectorAll('.ds-markdown table').forEach(t => applyTableStyles(t));
                     showToast(value === 'scroll' ? '列过多时将横向滚动' : '列过多时将压缩进容器');
                 }, () => tableWidthAlgo !== 'smart'),
+                createToggleSetting('导出保留引用角标', 'Markdown 和 CSV 保留角标与链接；PNG 始终隐藏角标', tableKeepCitations, checked => {
+                    tableKeepCitations = checked;
+                    GM_setValue(STORAGE_TABLE_KEEP_CITATIONS, checked);
+                }),
                 createToggleSetting('导出图片圆角', '导出的图片四角是圆角；关闭后为直角（只影响 PNG 图片）', tableExportRounded, checked => {
                     tableExportRounded = checked;
                     GM_setValue(STORAGE_TABLE_EXPORT_ROUNDED, checked);
@@ -618,13 +653,33 @@
                     showToast('已清除记住的导出偏好');
                 }),
             ] },
-            { key: 'thinking', icon: 'brain', label: 'AI 思考折叠', sub: '「思考过程」自动收起，可随时展开', build: () => [
+            { key: 'thinking', icon: 'brain', label: 'AI 思考显示', sub: '预览、标题或原生显示', build: () => [
+                createSelectSetting('思考过程', '预览跟随新内容，向上滚动可暂停跟随。兼容模式沿用原有折叠设置。', [
+                    { value: 'preview', label: '定高预览' },
+                    { value: 'title', label: '只显示标题' },
+                    { value: 'native', label: '跟随官网' },
+                    { value: 'legacy', label: '兼容模式' },
+                ], thinkDisplayMode, value => {
+                    thinkDisplayMode = value;
+                    GM_setValue(STORAGE_THINK_DISPLAY, value);
+                    reapplyThinkingSections();
+                }),
+                createNumberSetting('预览最小高度', '不超过此高度不限制正文，填 0 表示始终使用预览', 'px', thinkPreviewMin, value => {
+                    thinkPreviewMin = value;
+                    GM_setValue(STORAGE_THINK_PREVIEW_MIN, value);
+                    reapplyThinkingSections();
+                }, { disabled: () => thinkDisplayMode !== 'preview' }),
+                createNumberSetting('预览窗口最高高度', '可设置为 80–500 px', 'px', thinkPreviewHeight, value => {
+                    thinkPreviewHeight = value;
+                    GM_setValue(STORAGE_THINK_PREVIEW_HEIGHT, value);
+                    reapplyThinkingSections();
+                }, { min: 80, max: 500, disabled: () => thinkDisplayMode !== 'preview' }),
                 createToggleSetting('自动折叠思考区域', 'AI 思考时自动收起「思考过程」；点标题可以展开，展开后本次不会自动收起', autoCollapseThinking, checked => {
                     autoCollapseThinking = checked;
                     GM_setValue(STORAGE_AUTO_COLLAPSE_THINKING, checked);
                     reapplyThinkingSections();
                     showToast(`自动折叠思考区域已${checked ? '开启' : '关闭'}${checked ? '' : '；已折叠的区域需手动展开'}`);
-                }),
+                }, () => thinkDisplayMode !== 'legacy'),
                 createSettingNote('向上滚动时内容可能轻微跳动：这是 DeepSeek 页面加载更早消息时的正常现象，和本功能无关，目前无法消除。'),
                 createToggleSetting('点击标题折叠', '开启后模拟点击标题来折叠，和官网交互一致；关闭后直接隐藏正文，点标题仍然可以展开', simulateClickThinking, checked => {
                     simulateClickThinking = checked;
@@ -634,7 +689,7 @@
                     cleanupThinkState();
                     reapplyThinkingSections();
                     showToast(`模拟点击折叠已${checked ? '开启' : '关闭'}`);
-                }),
+                }, () => thinkDisplayMode !== 'legacy' || !autoCollapseThinking),
             ] },
             { key: 'wide', icon: 'monitor', label: '宽屏模式', sub: '消息区加宽，宽度可调', build: () => [
                 createToggleSetting('启用宽屏布局', '消息区扩展至全宽，减少左右留白', wideScreen, checked => {
@@ -660,6 +715,14 @@
                 }, () => !wideScreen),
             ] },
             { key: 'chat', icon: 'send', label: '聊天发送', sub: '回车发送与快捷键', build: () => [
+                ...(isExtensionRuntime ? [createSettingNote('回复完成提醒可在浏览器工具栏的扩展菜单中开启，需允许系统通知。')] : [
+                    createToggleSetting('回复完成提醒', '仅在后台标签页提醒，不显示会话标题或内容。需脚本管理器支持系统通知。', notifyOnDone, checked => {
+                        notifyOnDone = checked;
+                        GM_setValue(STORAGE_NOTIFY_DONE, checked);
+                        replyReminder.reset();
+                        replyReminder.schedule();
+                    }, () => typeof GM_notification !== 'function'),
+                ]),
                 createToggleSetting('Ctrl+Enter 发送', '开启后 Ctrl+Enter 发送、Enter 换行；关闭后恢复官网默认（Enter 发送）', ctrlEnterEnabled, checked => {
                     ctrlEnterEnabled = checked;
                     notifyShortcutChange();
@@ -788,6 +851,12 @@
                 foldThreshold = 20; GM_setValue(STORAGE_FOLD_THRESHOLD, 20);
                 previewLines = 0; enablePreviewLines = false; GM_setValue(STORAGE_PREVIEW_LINES, 0);
                 tableButtonsEnabled = true; GM_setValue(STORAGE_TABLE_BUTTONS_ENABLED, true);
+                thinkDisplayMode = 'legacy'; GM_setValue(STORAGE_THINK_DISPLAY, 'legacy');
+                thinkPreviewHeight = 200; GM_setValue(STORAGE_THINK_PREVIEW_HEIGHT, 200);
+                thinkPreviewMin = 300; GM_setValue(STORAGE_THINK_PREVIEW_MIN, 300);
+                tableKeepCitations = true; GM_setValue(STORAGE_TABLE_KEEP_CITATIONS, true);
+                notifyOnDone = false; GM_setValue(STORAGE_NOTIFY_DONE, false);
+                replyReminder.reset();
                 autoCollapseThinking = true; GM_setValue(STORAGE_AUTO_COLLAPSE_THINKING, true);
                 simulateClickThinking = true; GM_setValue(STORAGE_SIMULATE_CLICK_THINKING, true);
                 tableThemeMode = 'auto'; GM_setValue(STORAGE_TABLE_THEME_MODE, 'auto');
@@ -899,15 +968,16 @@
         return item;
     }
 
-    function createNumberSetting(labelText, description, unit, currentValue, onChange) {
+    function createNumberSetting(labelText, description, unit, currentValue, onChange, { min = 0, max, disabled } = {}) {
         const wrap = document.createElement('div');
         wrap.className = 'ds-number-field';
         const input = document.createElement('input');
-        input.type = 'number'; input.value = currentValue; input.min = 0; input.step = 1;
+        input.type = 'number'; input.value = currentValue; input.min = min; input.step = 1;
+        if (max !== undefined) input.max = max;
         input.className = 'ds-panel-input';
         input.addEventListener('change', () => {
             let val = parseInt(input.value, 10);
-            if (isNaN(val) || val < 0) val = 0;
+            val = Number.isFinite(val) ? Math.min(max ?? Infinity, Math.max(min, val)) : min;
             input.value = val;
             onChange(val);
             refreshPanelDeps();
@@ -919,7 +989,7 @@
             u.textContent = unit;
             wrap.appendChild(u);
         }
-        return createSettingRow(labelText, description, wrap);
+        return createSettingRow(labelText, description, wrap, disabled);
     }
 
     function createToggleSetting(labelText, description, checked, onToggle, disabled) {
@@ -1178,6 +1248,14 @@
     }
 
     function reapplyThinkingSections() {
+        if (thinkDisplayMode !== 'legacy') {
+            stopLegacyThinking();
+            removeThinkCssStyle();
+            cleanupThinkState();
+            thinkPreview.apply();
+            return;
+        }
+        thinkPreview.stop();
         if (autoCollapseThinking) {
             bindThinkClickWatcher();
             // 两种模式互斥：模拟点击模式不需要 CSS 隐藏样式，切换时顺手清掉。
@@ -1188,8 +1266,6 @@
             // 关闭时移除 CSS 模式样式，并恢复被旧版本 inline display:none 隐藏的正文，
             // 保证「关闭即恢复」；已经由原生点击折叠的区域仍需用户手动展开（DeepSeek 自己管理状态）。
             stopThinking();
-            removeThinkCssStyle();
-            cleanupThinkState();
         }
     }
 
@@ -1476,7 +1552,6 @@
         .ds-md-selection-active .ds-code-export-btn { display: none !important; }
         pre.ds-fold-hidden { display: none !important; }
         pre.ds-fold-preview { max-height: var(--ds-fold-limit) !important; overflow: hidden !important; }
-        .ds-fold-preview::after { content: " ..."; display: block; text-align: center; color: inherit; opacity: 0.6; margin-top: 4px; }
 
         /* ===== 页面内设置入口（右下角悬浮按钮） =====
            位置与常见悬浮设置按钮一致：right 48 / bottom 25、38×38；
@@ -2690,6 +2765,76 @@
         .ds-ci-btn:disabled { opacity: .55; cursor: default; }
     `);
 
+    // ==================== 全局样式 ====================
+    GM_addStyle(`
+/* 遮罩随预览高度缩小，不拦截选中或滚动。 */
+pre.ds-fold-preview { position: relative; }
+pre.ds-fold-preview::after {
+    content: ""; position: absolute; bottom: 0; left: 0; right: 0;
+    height: 48px; max-height: 45%; pointer-events: none; z-index: 1;
+    background: linear-gradient(to bottom, transparent, var(--ds-fold-mask-bg, var(--dsw-alias-markdown-code-block-banner, #f9fafb)));
+}
+body.dark pre.ds-fold-preview::after {
+    --ds-fold-mask-bg: var(--dsw-alias-markdown-code-block-banner, #1e1e2d);
+}
+html.ds-code-bg body:not(.dark) .md-code-block pre.ds-fold-preview::after {
+    --ds-fold-mask-bg: var(--ds-code-bg);
+}
+    `);
+
+    // ==================== 全局样式 ====================
+    GM_addStyle(`
+        /* 表格放大层：复用 .ds-markdown 的表格主题。 */
+        #ds-table-zoom-overlay {
+            position: fixed; inset: 0; z-index: 10001;
+            background: rgba(0,0,0,.45); backdrop-filter: blur(6px);
+            display: flex; align-items: center; justify-content: center;
+        }
+        #ds-table-zoom-box {
+            box-sizing: border-box;
+            max-width: 75vw; max-height: 84vh; overflow: auto; overscroll-behavior: contain;
+            padding: 16px; border-radius: 10px; background: #fff;
+            box-shadow: 0 12px 40px rgba(0,0,0,.18), 0 4px 12px rgba(0,0,0,.08);
+        }
+        body.dark #ds-table-zoom-box { background: #1a1a24; }
+        #ds-table-zoom-box .ds-markdown { margin: 0; }
+        /* 单元格换行 + 不可断内容兜底（white-space 由 JS 分阶段切：量宽度时必须 nowrap） */
+        #ds-table-zoom-box .ds-markdown th, #ds-table-zoom-box .ds-markdown td {
+            box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word;
+        }
+        #ds-table-zoom-box .ds-markdown img { max-width: 100%; }
+        /* 关闭钮挂在遮罩上（不是内容盒）：内容盒自己会滚，绝对定位在里面会跟着滚走 */
+        #ds-table-zoom-close {
+            position: absolute; top: 22px; right: 26px;
+            width: 32px; height: 32px; border: none; border-radius: 8px;
+            background: rgba(255,255,255,.14); color: #fff;
+            font-size: 20px; line-height: 1; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+        }
+        #ds-table-zoom-close:hover { background: rgba(255,255,255,.26); }
+    `);
+
+    // ==================== 全局样式 ====================
+    GM_addStyle(`
+/* 不搬动 React 子节点；已有正文容器直接限高，平铺结构用吸顶标题。 */
+.ds-think-preview {
+    display: block !important;
+    min-height: 0 !important;
+    max-height: clamp(80px, var(--ds-think-preview-height, 200px), 500px) !important;
+    overflow: hidden auto !important;
+    overflow-anchor: none;
+    box-sizing: border-box;
+}
+.ds-think-preview > .ds-think-preview-head {
+    position: sticky !important;
+    top: 0;
+    z-index: 1;
+    background-color: white;
+}
+body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121; }
+.ds-think-title-only { display: none !important; }
+    `);
+
     // ==================== 代码块折叠逻辑 ====================
     const processedAttr = 'data-fold-processed';
 
@@ -2740,7 +2885,7 @@
             preEl.classList.add('ds-fold-hidden');
         }
         const iconDiv = btn.querySelector('.fold-icon');
-        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_UP;
+        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_DOWN;
         btn.querySelector('span').textContent = btnTextUnfold;
         btn.setAttribute('aria-label', '展开代码块');
     }
@@ -2748,7 +2893,7 @@
     function expandBlock(preEl, btn) {
         clearCodeFold(preEl);
         const iconDiv = btn.querySelector('.fold-icon');
-        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_DOWN;
+        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_UP;
         btn.querySelector('span').textContent = btnTextFold;
         btn.setAttribute('aria-label', '折叠代码块');
     }
@@ -2791,10 +2936,21 @@
                 if (!pre.isConnected || !button?.isConnected || !(foldThreshold > 0)) continue;
                 if (getLineCount(pre) <= foldThreshold) continue;
                 streamButtons.delete(pre);
-                collapseBlock(pre, button);
+                changeCodeFold(pre, button, true);
             }
             growingBlocks.clear();
         });
+    }
+
+    // 手动切换和流式越过阈值都以已挂载按钮为锚；不拦截页面自己的滚动方法。
+    function changeCodeFold(pre, button, collapse) {
+        const top = button.getBoundingClientRect().top;
+        const list = pre.closest('.ds-virtual-list');
+        const scroller = list && list.scrollHeight > list.clientHeight ? list : document.scrollingElement;
+        if (collapse) collapseBlock(pre, button);
+        else expandBlock(pre, button);
+        const dy = button.getBoundingClientRect().top - top;
+        if (scroller && Math.abs(dy) > 1) scroller.scrollTop += dy;
     }
 
     function createFoldButton(preEl) {
@@ -2802,6 +2958,7 @@
         streamButtons.delete(preEl);
         const btn = document.createElement('button');
         btn.className = 'ds-fold-btn';
+        btn.type = 'button';
         const iconDiv = document.createElement('div');
         iconDiv.className = 'fold-icon';
         btn.appendChild(iconDiv);
@@ -2815,8 +2972,7 @@
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             streamButtons.delete(preEl);
-            if (preEl.matches('.ds-fold-preview, .ds-fold-hidden')) expandBlock(preEl, btn);
-            else collapseBlock(preEl, btn);
+            changeCodeFold(preEl, btn, !preEl.matches('.ds-fold-preview, .ds-fold-hidden'));
         });
         return btn;
     }
@@ -3349,6 +3505,7 @@
     }
 
     function applyTableStyles(table) {
+        if (table.closest('#ds-table-zoom-overlay')) return;
         // 流式构建中可能只出现了 <table> 还没有任何单元格：此时无从对齐列宽，直接跳过。
         // 指纹状态机会在单元格出现后（指纹变化）重新调度，不会永久漏处理。
         if (!table.rows.length) return;
@@ -3472,6 +3629,11 @@
         const keepColGroup = !!(opts && opts.keepColGroup);
         const clone = table.cloneNode(true);
         resetTableHead(clone.tHead);
+        clone.querySelectorAll('.ds-fold-btn-wrapper, .ds-fold-btn, .ds-code-export-btn').forEach(el => el.remove());
+        clone.querySelectorAll('pre').forEach(pre => {
+            pre.classList.remove('ds-fold-preview', 'ds-fold-hidden');
+            pre.style.removeProperty('--ds-fold-limit');
+        });
         // 恢复默认可见性，并移除导出按钮容器与脚本注入标记
         clone.style.opacity = '1';
         const btns = clone.querySelector('.table-internal-buttons');
@@ -3650,6 +3812,7 @@
 
             // 深拷贝表格：保留 colgroup，使导出图的列宽分配与页面一致
             const clone = getCleanTableClone(table, { keepColGroup: true });
+            cleanTableDecorations(clone, true);
             scaleCloneColumns(clone, srcW, targetW);
 
             // 收集页面上表格相关样式（全局注入 + DeepSeek 变量）；传入源表格以便抄其单元格文字色
@@ -3798,6 +3961,7 @@
     // rows/cells 按表格语义覆盖多 tbody、混合 th/td、tfoot，不把内嵌表行当作外层行。
     function tableTextRows(table, readCell) {
         const clone = getCleanTableClone(table);
+        cleanTableDecorations(clone, false);
         return Array.from(clone.rows, row => Array.from(row.cells, readCell)).filter(row => row.length);
     }
 
@@ -3817,39 +3981,78 @@
         if (!rows.length) { alert('无数据'); return; }
         rows.splice(1, 0, rows[0].map(() => '---'));
         const md = rows.map(r => '| ' + r.join(' | ') + ' |').join('\n');
-        navigator.clipboard.writeText(md)
-            .then(() => showToast('表格已复制为 Markdown'))
-            .catch(() => alert('复制失败，请手动复制'));
+        return copyTextWithFallback(md, '表格已复制为 Markdown');
     }
 
-    // 提取带 Markdown 行内语法（`code` / **加粗** / *斜体*）的单元格文本，并对管道符做转义；
-    // 单元格内的 <br> 因会破坏表格“一行一格”结构，这里折叠为普通空格（与 CSV 的换行保留策略不同）
-    function getCellTextForMarkdown(cell) {
+    async function copyTextWithFallback(text, successMsg) {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (_) {
+            const ta = document.createElement('textarea');
+            const active = document.activeElement;
+            let ok = false;
+            try {
+                ta.value = text;
+                ta.readOnly = true;
+                ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+                document.body.appendChild(ta);
+                ta.focus({ preventScroll: true });
+                ta.select();
+                ta.setSelectionRange(0, ta.value.length);
+                ok = document.execCommand('copy');
+            } catch (e) {
+                console.error('[deepseektool] 剪贴板兜底写入异常:', e);
+            } finally {
+                ta.remove();
+                active?.focus?.({ preventScroll: true });
+            }
+            if (!ok) { alert('复制失败，请手动复制'); return; }
+        }
+        showToast(successMsg);
+    }
+
+    // 先清外链图标，再处理引用，以免删除角标后丢失相邻图标的识别依据。
+    function cleanTableDecorations(clone, png) {
+        clone.querySelectorAll('span, sup, i, em, a').forEach(el => {
+            let prev = el.previousSibling;
+            while (prev?.nodeType === Node.TEXT_NODE && !prev.textContent.trim()) prev = prev.previousSibling;
+            if (/^[-–—]+$/.test(el.textContent.trim()) && prev?.matches?.('a[href]')) el.remove();
+        });
+        clone.querySelectorAll('a[href]').forEach(a => {
+            const cite = /^[-–—]\s*(\d{1,3})$/.exec(a.textContent.trim());
+            if (!cite || !a.getAttribute('href')) return;
+            if (png || !tableKeepCitations) a.remove();
+            else a.textContent = cite[1];
+        });
+    }
+
+    // 在单元格最外层统一处理换行和管道，避免嵌套元素重复转义。
+    function tableCellContent(cell, md) {
         let text = '';
-        cell.childNodes.forEach(n => {
+        for (const n of cell.childNodes) {
             if (n.nodeType === Node.TEXT_NODE) text += n.textContent;
             else if (n.nodeName === 'BR') text += '\n';
             else if (n.nodeType === Node.ELEMENT_NODE) {
-                if (n.tagName === 'CODE') text += '`' + n.textContent + '`';
-                else if (n.tagName === 'STRONG' || n.tagName === 'B') text += '**' + n.textContent + '**';
-                else if (n.tagName === 'EM' || n.tagName === 'I') text += '*' + n.textContent + '*';
-                else text += getCellTextForMarkdown(n);
+                if (n.tagName === 'A') {
+                    const href = n.getAttribute('href'), label = n.textContent.trim();
+                    if (!href || href === label) text += label;
+                    else text += md ? `[${label}](${href})` : `${label} (${href})`;
+                } else if (md && n.tagName === 'CODE') text += '`' + n.textContent + '`';
+                else {
+                    const mark = !md ? '' : ({ STRONG: '**', B: '**', EM: '*', I: '*' }[n.tagName] || '');
+                    text += mark + tableCellContent(n, md) + mark;
+                }
             }
-        });
-        return text.replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, ' ').trim()
-            .replace(/\|/g, '\\|');
+        }
+        return text;
+    }
+
+    function getCellTextForMarkdown(cell) {
+        return tableCellContent(cell, true).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
     }
 
     function getCellText(cell) {
-        let t = '';
-        cell.childNodes.forEach(n => {
-            if (n.nodeType === Node.TEXT_NODE) t += n.textContent;
-            else if (n.nodeName === 'BR') t += '\n';
-            else if (n.nodeType === Node.ELEMENT_NODE) t += getCellText(n);
-        });
-        // 保留 <br> 产生的换行，压缩其他空白字符
-        t = t.replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').trim();
-        return t;
+        return tableCellContent(cell, false).replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').trim();
     }
 
     // 横向滚动壳会截获 sticky；只平移原表头，保留原列宽、横向裁剪和语义。
@@ -3947,14 +4150,187 @@
         if (!trackedTables.size) stopTableTracking();
     }
 
+    // ==================== 表格放大层（只读） ====================
+    const TABLE_ZOOM_ID = 'ds-table-zoom-overlay';
+    const TABLE_ZOOM_BOX_ID = 'ds-table-zoom-box';
+    const TABLE_ZOOM_COL_MIN = 80;   // 列宽下限：连它都分不到就不压了，改横向滚动（与「均分 + 最小宽度保护」同口径）
+    const TABLE_ZOOM_PAD = 32;       // 内容盒左右 padding 合计（#ds-table-zoom-box 为 16px × 2）
+
+    function closeTableZoom() {
+        const ov = document.getElementById(TABLE_ZOOM_ID);
+        if (ov) ov.remove();
+        document.removeEventListener('keydown', onZoomEsc, true);
+        window.removeEventListener('resize', onZoomResize);
+        clearTimeout(_tableZoomResizeTimer);
+    }
+
+    function onZoomEsc(e) {
+        if (e.key !== 'Escape') return;
+        // 模态层：Esc 只用来关它，别让页面或其它模块同时响应
+        e.preventDefault(); e.stopPropagation();
+        closeTableZoom();
+    }
+
+    let _tableZoomResizeTimer = null;
+    function onZoomResize() {
+        clearTimeout(_tableZoomResizeTimer);
+        _tableZoomResizeTimer = setTimeout(() => {
+            const box = document.getElementById(TABLE_ZOOM_BOX_ID);
+            if (box) layoutZoomTable(box);   // 可用宽度变了 → 按新宽度重算列宽
+        }, 150);
+    }
+
+    // 列宽分配：装得下就原样返回（自然宽度，不拉伸）；
+    // 装不下时阈值 A = target/n —— 自然宽 ≤ A 的列保持自然宽（短列不跟随压窄，仍一行放得下），> A 的列
+    // 均分剩余；均分后不足 80px 就返回 null，交给横向滚动。小列恒 ≤ A ≤ 大列，不会出现小列比大列宽。
+    function distributeCols(natural, target) {
+        const n = natural.length;
+        if (!n || !(target > 0)) return null;
+        const total = natural.reduce((a, b) => a + b, 0);
+        if (total <= target + 0.5) return natural;           // 装得下 → 自然宽度原样（调用方只读）
+        const avg = target / n;
+        const smallTotal = natural.reduce((s, w) => s + (w <= avg ? w : 0), 0);
+        const bigCount = natural.filter(w => w > avg).length;
+        if (!bigCount) return null;
+        const bigW = (target - smallTotal) / bigCount;       // 均分后的长列宽度
+        if (bigW < TABLE_ZOOM_COL_MIN) return null;          // 压不动 → 不压，交给横向滚动
+        return natural.map(w => (w <= avg ? w : bigW));
+    }
+
+    // 测量期临时展平硬换行（<br> → 空格、块级子元素 → 行内并在其前补空格）：硬换行会把 max-content 卡在
+    // 「最长一行」上，量到的自然宽度偏小（实测同一段文字：纯长句 602px、含 <br> 只有 280px）。
+    // 只服务测量，返回的还原函数必须在读完宽度后立刻调用。
+    function flattenCellBreaks(cells) {
+        const restore = [];
+        cells.forEach(cell => {
+            cell.querySelectorAll('br').forEach(br => {
+                const sp = document.createTextNode(' ');
+                br.parentNode.replaceChild(sp, br);
+                restore.push(() => { if (sp.parentNode) sp.parentNode.replaceChild(br, sp); });
+            });
+            cell.querySelectorAll('p, div, li').forEach(el => {
+                const display = el.style.display, priority = el.style.getPropertyPriority('display');
+                el.style.setProperty('display', 'inline', 'important');
+                restore.push(() => el.style.setProperty('display', display, priority));
+                // 块级之间原本靠换行分隔，展平后要补一个空格，否则两段文字会粘在一起（测量偏窄）
+                const gap = document.createTextNode(' ');
+                el.parentNode.insertBefore(gap, el);
+                restore.push(() => { if (gap.parentNode) gap.parentNode.removeChild(gap); });
+            });
+        });
+        return () => restore.forEach(fn => fn());
+    }
+
+    function layoutZoomTable(box) {
+        const table = box.querySelector('table');
+        const headRow = table && (table.querySelector('thead tr') || table.querySelector('tr'));
+        if (!table || !headRow || !headRow.cells.length) return;
+        const cells = table.querySelectorAll('th, td');
+        // 覆盖页面的默认列宽规则。
+        const set = (el, prop, val) => el.style.setProperty(prop, val, 'important');
+
+        // 页面会在单元格上留 min/max-width 约束（来自类规则而非内联，克隆清洗碰不到），
+        // fixed 布局下它把写死的列宽整个扭曲（写 218px 渲染成 369.5px）→ 压成 0 / none。
+        cells.forEach(c => { set(c, 'min-width', '0'); set(c, 'max-width', 'none'); });
+
+        // <col> 的宽度在 fixed 布局下**优先于首行单元格**，同样会盖掉写死的列宽 → 清成 auto。
+        // 选择器必须用 'col'：页面把 <col> 直接挂在 <table> 下，'colgroup col' 会漏掉。
+        table.querySelectorAll('col').forEach(c => set(c, 'width', 'auto'));
+
+        // 阶段一：nowrap 铺开 + 展平硬换行，量每列的真实自然宽度（浏览器按整列 max-content 算，不用采样估算）
+        set(table, 'table-layout', 'auto');
+        set(table, 'width', 'max-content');
+        set(table, 'max-width', 'none');
+        // 上一次布局写入的列宽不能参与 resize 后的新测量。
+        cells.forEach(c => { set(c, 'width', 'auto'); set(c, 'white-space', 'nowrap'); });
+        const restoreBreaks = flattenCellBreaks(cells);
+        let natural;
+        try { natural = Array.from(headRow.cells, c => c.getBoundingClientRect().width); }
+        finally { restoreBreaks(); }
+
+        // 阶段二：定宽 —— 宽度定了，装不下的文本才开始换行（阶段一不能换行，否则量不到真实宽度）
+        cells.forEach(c => set(c, 'white-space', 'normal'));
+        table.querySelectorAll('pre').forEach(p => set(p, 'white-space', 'pre-wrap'));   // 代码块默认不换行，会溢出到邻列
+
+        // 可用宽度**按 75vw 算，不能读 box.clientWidth**：盒子是 shrink-to-fit，表格窄时盒子跟着缩，
+        // 读到的可用宽会被表格当前宽度绑架（实测展平量到 604，却因 W 读成 373 又压回 373）。
+        const W = Math.round(window.innerWidth * 0.75) - TABLE_ZOOM_PAD + 1;
+        // 每列需求向上取整 +1：max-content 常是小数（实测某列 159.41），写回的宽度只能是整 px，
+        // `Math.round` 少掉的那零点几 px 恰好让「刚好占满一行」的单元格多折一个字。
+        const need = natural.map(v => Math.ceil(v) + 1);
+        const naturalTotal = need.reduce((a, b) => a + b, 0);
+        // 目标总宽 = 各列自然宽之和，只有超过可用宽才压缩（窄表该多宽就多宽，不做下限、不铺满）。
+        const widths = distributeCols(need, Math.min(naturalTotal, W));
+        // 写死宽度（fixed + 每列 px）：不能退回 max-content 表达「自然宽度」——
+        // max-content 会再次被硬换行卡在「最长一行」上（实测展平量到 614、退回后渲染又变回 373）。
+        const total = widths && naturalTotal > W + 0.5 ? W : naturalTotal;
+        set(table, 'table-layout', 'fixed');
+        set(table, 'width', Math.round(total) + 'px');
+        for (let i = 0; i < headRow.cells.length; i++) {
+            set(headRow.cells[i], 'width', Math.round((widths || need)[i]) + 'px');
+        }
+    }
+
+    function openTableZoom(table) {
+        if (!table || !table.isConnected) return;
+        closeTableZoom();   // 单实例（与控制面板同款写法）
+
+        const overlay = document.createElement('div');
+        overlay.id = TABLE_ZOOM_ID;
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-label', '放大查看表格');
+        const box = document.createElement('div');
+        box.id = TABLE_ZOOM_BOX_ID;
+
+        // 克隆 + 包一层 .ds-markdown：页面与脚本的表格视觉全靠这个祖先选择器命中（不包就只剩网页默认样式）
+        const md = document.createElement('div');
+        md.className = 'ds-markdown';
+        const clone = getCleanTableClone(table);
+        // 副本挂到页面后，避免被增量观察器再次折叠。
+        clone.querySelectorAll('pre').forEach(pre => pre.setAttribute('data-fold-processed', 'true'));
+        clone.removeAttribute('id');
+        clone.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        md.appendChild(clone);
+        box.appendChild(md);
+
+        const close = document.createElement('button');
+        close.id = 'ds-table-zoom-close';
+        close.type = 'button';
+        close.textContent = '×';
+        close.setAttribute('aria-label', '关闭');
+        close.addEventListener('click', closeTableZoom);
+
+        overlay.appendChild(box);
+        overlay.appendChild(close);
+        overlay.addEventListener('click', e => { if (e.target === overlay) closeTableZoom(); });
+        document.body.appendChild(overlay);
+
+        close.focus({ preventScroll: true });
+        layoutZoomTable(box);   // 必须已入文档：要读布局
+        document.addEventListener('keydown', onZoomEsc, true);
+        window.addEventListener('resize', onZoomResize);
+    }
+
+    runtime.register({ id: 'table-zoom', destroy: closeTableZoom });
+
     // 按钮组挂在**消息体**上而不是 <table> 内：
     //   ① 表格有 overflow:hidden（圆角裁剪），放在表格内部的「外部」部分会被裁掉；
     //   ② absolute 相对表格定位只能贴表格边界内侧，做不到「表格右下角之外」。
     const _btnsOfTable = new WeakMap();   // table → 按钮容器
     const _tableOfBtns = new WeakMap();   // 按钮容器 → table
 
+    // 导出函数既可能同步抛出，也可能返回 rejected Promise。
+    async function runTableExport(fn, table, label) {
+        try { await fn(table); }
+        catch (e) {
+            console.error('[deepseektool] ' + label + '导出异常:', e);
+            alert(label + '导出失败：' + (e?.message || e));
+        }
+    }
+
     function addButtonsToTable(table) {
-        if (!tableButtonsEnabled) return;
+        if (!tableButtonsEnabled || table.closest('#ds-table-zoom-overlay')) return;
         const existing = _btnsOfTable.get(table);
         const host = table.closest('.ds-markdown') || table.parentElement;
         if (!host) return;
@@ -3977,6 +4353,7 @@
 
         // 导出按钮图标：内联 SVG data URI（与面板图标同源），不依赖远程图标服务。
         const TABLE_EXPORT_ICON_BODIES = {
+            zoom: '<path d="M5 5h5V3H3v7h2V5m14 0v5h2V3h-7v2h5M5 19v-5H3v7h7v-2H5m14 0h-5v2h7v-7h-2v5z"/>',
             png: '<path d="M19 19H5V5h14m0-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2m-5.04 9.29l-2.75 3.54l-1.96-2.36L6.5 17h11z"/>',
             csv: '<path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8zm4 18H6V4h7v5h5zm-8-1l2-4H9v-5h6v5l-2 4z"/>',
             md: '<path d="M20.56 18H3.44C2.65 18 2 17.37 2 16.59V7.41C2 6.63 2.65 6 3.44 6h17.12c.79 0 1.44.63 1.44 1.41v9.18c0 .78-.65 1.41-1.44 1.41M6.81 15.19v-3.66l1.92 2.35l1.92-2.35v3.66h1.93V8.81h-1.93l-1.92 2.35l-1.92-2.35H4.89v6.38zM19.69 12h-1.92V8.81h-1.92V12h-1.93l2.89 3.28z"/>',
@@ -3990,6 +4367,8 @@
         const makeExportBtn = (emoji, icon, tooltip, onClick) => {
             const b = document.createElement('button');
             b.className = 'internal-export-btn';
+            b.type = 'button';
+            b.setAttribute('aria-label', tooltip);
             b.setAttribute('data-tooltip', tooltip);
             const showEmoji = () => { b.innerHTML = ''; b.textContent = emoji; };
             const im = document.createElement('img');
@@ -4003,11 +4382,12 @@
             return b;
         };
 
-        const pngBtn = makeExportBtn('📸', 'png', '导出为 PNG', () => exportTableAsPNG(table));
-        const csvBtn = makeExportBtn('📄', 'csv', '导出为 CSV', () => exportTableAsCSV(table));
-        const mdBtn  = makeExportBtn('📝', 'md', '导出为 Markdown', () => exportTableAsMD(table));
+        const pngBtn = makeExportBtn('📸', 'png', '导出为 PNG', () => runTableExport(exportTableAsPNG, table, 'PNG'));
+        const csvBtn = makeExportBtn('📄', 'csv', '导出为 CSV', () => runTableExport(exportTableAsCSV, table, 'CSV'));
+        const mdBtn  = makeExportBtn('📝', 'md', '导出为 Markdown', () => runTableExport(exportTableAsMD, table, 'Markdown'));
+        const zoomBtn = makeExportBtn('⛶', 'zoom', '放大查看（只读，Esc / 点空白关闭）', () => openTableZoom(table));
 
-        bc.appendChild(pngBtn); bc.appendChild(csvBtn); bc.appendChild(mdBtn);
+        bc.appendChild(pngBtn); bc.appendChild(csvBtn); bc.appendChild(mdBtn); bc.appendChild(zoomBtn);
         host.appendChild(bc);
         _btnsOfTable.set(table, bc);
         _tableOfBtns.set(bc, table);
@@ -4054,7 +4434,7 @@
         const viewportRight = document.documentElement.clientWidth;
         const maxLeft = Math.max(0, Math.min(hostW, viewportRight - mr.left - btnW));
         const left = Math.min(tr.right - mr.left, maxLeft);
-        const h = bc.offsetHeight || 112;   // 3×32 + 2×8，未完成布局时兜底
+        const h = bc.offsetHeight || 152;   // 4×32 + 3×8，未完成布局时兜底
         const list = host.closest('.ds-virtual-list')?.getBoundingClientRect();
         const top = Math.max(list?.top ?? 0, window.visualViewport?.offsetTop ?? 0);
         const bottom = Math.min(readingBottom ?? getReadingBottom(), list?.bottom ?? Infinity) - 12;
@@ -4114,17 +4494,19 @@
             if (!table.isConnected) continue;
             const container = table.closest('.ds-markdown');
             if (!container) continue;
-            container.style.overflowX = 'visible';
-            container.style.maxWidth = '100%';
-            applyTableStyles(table);
-            addButtonsToTable(table);
-            trackTable(table);
-            _tableFingerprints.add(table);
+            try {
+                container.style.overflowX = 'visible';
+                container.style.maxWidth = '100%';
+                applyTableStyles(table);
+                addButtonsToTable(table);
+                trackTable(table);
+                _tableFingerprints.add(table);
+            } catch (error) { console.error('[DS Toolbox] 表格布局失败', error); }
         }
     }
 
     function queueTable(table) {
-        if (!table.isConnected || !table.closest('.ds-markdown')) return;
+        if (!table.isConnected || !table.closest('.ds-markdown') || table.closest('#ds-table-zoom-overlay')) return;
         _tableFingerprints.delete(table);
         dirtyTables.add(table);
         clearTimeout(tableIdleTimer);
@@ -4170,7 +4552,7 @@
     function processAllTables() {
         ensureTableWidthObserver();
         document.querySelectorAll('.ds-markdown table').forEach(table => {
-            if (!_tableFingerprints.has(table)) dirtyTables.add(table);
+            if (!table.closest('#ds-table-zoom-overlay') && !_tableFingerprints.has(table)) dirtyTables.add(table);
         });
         layoutDirtyTables();
     }
@@ -4284,6 +4666,259 @@
             pendingButtonHosts.clear();
         },
     });
+
+    // 预览只改变可见性，不模拟点击、不搬动原生节点；观察器仅排队受影响的消息。
+    const thinkPreview = (() => {
+        const CONTENT = '.ds-think-content';
+        const EXCLUDE = 'pre, .md-code-block, .ds-assistant-message-main-content';
+        const TITLE = /^(?:正在思考|已思考|思考中|Thinking\b|Thought\b)/i;
+        const active = new Map();
+        const managed = new Set();
+        let managedNodes = new WeakMap();
+        const pending = new Set();
+        let timer = null;
+        let running = false;
+
+        function signature(msg) {
+            const key = msg.closest('[data-virtual-list-item-key]')?.dataset.virtualListItemKey || msg.dataset.messageId;
+            if (key) return `${location.pathname}:key:${key}`;
+            // 虚拟列表没有稳定键时不能用可视序号，否则滚动时会误伤另一条消息。
+            if (msg.closest('.ds-virtual-list')) return null;
+            return `${location.pathname}:index:${Array.prototype.indexOf.call(document.querySelectorAll('.ds-message'), msg)}`;
+        }
+
+        function header(root) {
+            const hashed = root.querySelector(THINK_TITLE_SELECTOR);
+            if (hashed && !hashed.closest(CONTENT + ", " + EXCLUDE) && isThinkTitleBar(hashed)) return hashed;
+            for (const el of root.querySelectorAll('div, span, button')) {
+                if (el.childElementCount || el.closest(CONTENT + ", " + EXCLUDE)) continue;
+                const text = el.textContent.trim();
+                if (text.length <= 48 && TITLE.test(text)) return el;
+            }
+            return null;
+        }
+
+        function directChild(root, node) {
+            while (node.parentElement !== root) node = node.parentElement;
+            return node;
+        }
+
+        // 同一标题下的思考段和中间的工具调用只能有一个滚动窗口。不能把回答一起裁掉。
+        function unitFor(segment, msg) {
+            let root = segment.parentElement;
+            while (root) {
+                const bar = root.closest(CONTENT) ? null : header(root);
+                if (bar) {
+                    const row = directChild(root, bar);
+                    const pieces = [...root.querySelectorAll(CONTENT)].filter(el => !el.closest(EXCLUDE));
+                    const first = directChild(root, pieces[0]);
+                    const last = directChild(root, pieces[pieces.length - 1]);
+                    const children = [...root.children];
+                    if (children.indexOf(row) >= children.indexOf(first)) return null;
+                    const bodies = children.slice(children.indexOf(first), children.indexOf(last) + 1);
+                    if (bodies.some(el => el.matches('.ds-assistant-message-main-content') || el.querySelector('.ds-assistant-message-main-content'))) return null;
+                    const box = first === last ? first : root;
+                    if (box === root && children.length !== bodies.length + 1 && thinkDisplayMode === 'preview') return null;
+                    return { msg, bar, row, box, bodies, pieces };
+                }
+                if (root === msg) break;
+                root = root.parentElement;
+            }
+            return null;
+        }
+
+        function hidden({ pieces, msg }) {
+            return pieces.every(piece => {
+                for (let el = piece; el; el = el.parentElement) {
+                    const style = getComputedStyle(el);
+                    if (style.opacity === '0' || style.visibility === 'hidden' ||
+                        (style.display === 'none' && !el.classList.contains('ds-think-title-only'))) return true;
+                    if (el === msg) break;
+                }
+                return false;
+            });
+        }
+
+        function host(msg) {
+            const list = msg.closest('.ds-virtual-list');
+            return list && list.scrollHeight > list.clientHeight ? list : document.scrollingElement;
+        }
+
+        function anchored(el, fn) {
+            const before = el?.getBoundingClientRect().top;
+            fn();
+            if (!el?.isConnected) return;
+            const dy = el.getBoundingClientRect().top - before;
+            const scroll = host(el);
+            if (scroll && Math.abs(dy) > 1) scroll.scrollTop += dy;
+        }
+
+        function release(state) {
+            const { box, row, bodies } = state;
+            box.classList.remove('ds-think-preview');
+            row.classList.remove('ds-think-preview-head');
+            bodies.forEach(el => el.classList.remove('ds-think-title-only'));
+            active.delete(box);
+        }
+
+        // 只按滚动方向判断接管；流式追新写入的 scroll 事件到达时内容可能又增长了。
+        function onScroll(event) {
+            const el = event.target === document ? document.scrollingElement : event.target;
+            for (const state of active.values()) {
+                if (!el || state.scroll !== el) continue;
+                if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) state.follow = true;
+                else if (el.scrollTop < state.last - 1) state.follow = false;
+                state.last = el.scrollTop;
+            }
+        }
+
+        function follow(state) {
+            const { scroll, box, pieces, user } = state;
+            if (!scroll || !state.follow) return;
+            if (user) {
+                const bottom = scroll === document.scrollingElement ? window.innerHeight : scroll.getBoundingClientRect().bottom;
+                const gap = pieces[pieces.length - 1].getBoundingClientRect().bottom - bottom;
+                if (gap > 0) scroll.scrollTop += gap;
+            } else {
+                box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight);
+            }
+            state.last = scroll.scrollTop;
+        }
+
+        function refresh(msg, streaming) {
+            try { refreshMessage(msg, streaming); }
+            catch (error) { console.error('[DS Toolbox] 思考预览刷新失败', error); }
+        }
+
+        function refreshMessage(msg, streaming) {
+            const stale = new Set();
+            for (const state of active.values()) if (state.msg === msg) stale.add(state);
+            const user = managedNodes.get(msg) === location.pathname || (managed.size > 0 && managed.has(signature(msg)));
+            const title = !user && thinkDisplayMode === 'title';
+            const seen = new Set();
+            const units = [];
+            for (const segment of msg.querySelectorAll(CONTENT)) {
+                if (seen.has(segment) || segment.closest(EXCLUDE)) continue;
+                const unit = unitFor(segment, msg);
+                if (!unit) continue;
+                const { box, row, pieces, bodies } = unit;
+                units.push(unit);
+                pieces.forEach(piece => seen.add(piece));
+                const old = active.get(box);
+                if (old && old.row === row && old.title === title && old.user === user &&
+                    old.bodies.length === bodies.length && bodies.every((el, i) => old.bodies[i] === el)) {
+                    stale.delete(old);
+                }
+            }
+            // 新增工具调用时可能从单正文切换成平铺多段；先撤旧样式，避免覆盖新的标题模式。
+            stale.forEach(release);
+            for (const unit of units) {
+                const { box, row, pieces, bodies, bar } = unit;
+                if (hidden(unit) || (user && !/正在思考|思考中|Thinking/i.test(bar.textContent)) ||
+                    (!user && !title && thinkPreviewMin > 0 && box.scrollHeight <= thinkPreviewMin)) {
+                    if (active.has(box)) release(active.get(box));
+                    continue;
+                }
+                const scroll = user ? host(msg) : title ? null : box;
+                const state = active.get(box) || {};
+                if (state.scroll !== scroll) {
+                    state.last = scroll?.scrollTop;
+                    state.follow = true;
+                }
+                Object.assign(state, unit, { user, title, scroll });
+                active.set(box, state);
+                if (title) {
+                    bodies.forEach(el => el.classList.add('ds-think-title-only'));
+                } else if (!user) {
+                    box.classList.add('ds-think-preview');
+                    if (box.contains(row)) row.classList.add('ds-think-preview-head');
+                }
+                if (streaming) follow(state);
+            }
+        }
+
+        function click(event) {
+            const target = event.target;
+            const msg = target.closest?.('.ds-message');
+            if (!msg || target.closest(CONTENT + ", " + EXCLUDE)) return;
+            const states = [...active.values()].filter(item => item.msg === msg);
+            const hit = states.find(item => item.row.contains(target));
+            if (!hit) {
+                const bar = header(msg);
+                if (!bar || !(bar.contains(target) || (bar.parentElement !== msg && bar.parentElement.contains(target) && !bar.parentElement.querySelector(CONTENT)))) return;
+            }
+            // 仅在脚本真的截断了正文时，第一击改为完整展开；下次点击原样交给官网。
+            const take = hit && !hit.user && !hidden(hit) &&
+                (hit.title || hit.box.scrollHeight > hit.box.clientHeight + 1);
+            if (take) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            anchored(take ? hit.row : null, () => states.forEach(release));
+            const key = signature(msg);
+            if (key) managed.add(key);
+            else managedNodes.set(msg, location.pathname);
+            if (take) refresh(msg, false);
+        }
+
+        function onMutation(records, added) {
+            if (!running) return;
+            let prune = false;
+            for (const record of records) {
+                const el = record.type === 'characterData' ? record.target.parentElement : record.target;
+                const msg = el?.closest?.('.ds-message');
+                if (msg && !el.closest(EXCLUDE)) pending.add(msg);
+                if (record.removedNodes?.length) prune = true;
+            }
+            for (const node of added) {
+                if (node.matches('.ds-message')) pending.add(node);
+                else if (node.childElementCount && !node.closest('.ds-message')) {
+                    node.querySelectorAll('.ds-message').forEach(msg => pending.add(msg));
+                }
+            }
+            if ((!prune && !pending.size) || timer !== null) return;
+            timer = setTimeout(() => {
+                timer = null;
+                const batch = [...pending];
+                pending.clear();
+                for (const state of active.values()) if (!state.box.isConnected) release(state);
+                for (const msg of batch) if (msg.isConnected) refresh(msg, true);
+            }, 150);
+        }
+
+        function stop() {
+            if (!running) return;
+            running = false;
+            clearTimeout(timer);
+            timer = null;
+            pending.clear();
+            active.forEach(release);
+            managed.clear();
+            managedNodes = new WeakMap();
+            document.removeEventListener('click', click, true);
+            document.removeEventListener('scroll', onScroll, true);
+            document.documentElement.style.removeProperty('--ds-think-preview-height');
+        }
+
+        function apply() {
+            const anchor = [...active.values()].find(({ row }) => {
+                const rect = row.getBoundingClientRect();
+                return rect.bottom > 0 && rect.top < window.innerHeight;
+            })?.row || document.elementFromPoint?.(window.innerWidth / 2, window.innerHeight / 2);
+            anchored(anchor, () => {
+                if (thinkDisplayMode === 'native') return stop();
+                if (!running) {
+                    running = true;
+                    document.addEventListener('click', click, true);
+                    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+                }
+                document.documentElement.style.setProperty('--ds-think-preview-height', `${thinkPreviewHeight}px`);
+                active.forEach(release);
+                document.querySelectorAll('.ds-message').forEach(msg => refresh(msg, false));
+            });
+        }
+        return { apply, onMutation, stop };
+    })();
 
     // ==================== AI思考区域自动折叠逻辑 ====================
     // v5.7.3 重写。旧实现的两个硬伤（均已实机复现）：
@@ -4441,21 +5076,32 @@
         }, 150);
     }
 
-    function stopThinking() {
+    function stopLegacyThinking() {
         clearTimeout(thoughtTimer);
         thoughtTimer = null;
         pendingThoughts.clear();
         document.removeEventListener('click', onThinkClickCapture, true);
         _thinkClickBound = false;
     }
+    function stopThinking() {
+        stopLegacyThinking();
+        thinkPreview.stop();
+        removeThinkCssStyle();
+        cleanupThinkState();
+    }
     runtime.register({
         id: 'thinking',
         init() { cleanupThinkState(); reapplyThinkingSections(); },
         onSettingsChange(has) {
             if (has(STORAGE_SIMULATE_CLICK_THINKING)) cleanupThinkState();
-            if (has(STORAGE_AUTO_COLLAPSE_THINKING, STORAGE_SIMULATE_CLICK_THINKING)) reapplyThinkingSections();
+            if (has(STORAGE_AUTO_COLLAPSE_THINKING, STORAGE_SIMULATE_CLICK_THINKING,
+                STORAGE_THINK_DISPLAY, STORAGE_THINK_PREVIEW_HEIGHT, STORAGE_THINK_PREVIEW_MIN)) reapplyThinkingSections();
         },
         onMutation({ records, added }) {
+            if (thinkDisplayMode !== 'legacy') {
+                thinkPreview.onMutation(records, added);
+                return;
+            }
             if (!autoCollapseThinking) return;
             for (const record of records) {
                 const target = record.type === 'characterData' ? record.target.parentElement : record.target;
@@ -4476,19 +5122,39 @@
     const folderUnit = (() => {
 
         /* ==================== 存储（沿用主脚本独立键 v2；v0.9.2 起数据结构含 expanded 展开态） ==================== */
+        // 不能把损坏的存储当作首次使用：后续任意一次保存都可能覆盖原分组。
+        const emptyData = () => ({ folders: [], links: {}, expanded: {}, collapsed: false });
+        const isRecord = value => value && typeof value === 'object' && !Array.isArray(value);
+        let saveFrozen = false, warned = false;
         function loadData() {
             try {
-                const d = JSON.parse(GM_getValue(STORAGE_FOLDER_DATA, 'null'));
-                if (d && Array.isArray(d.folders) && d.links) {
-                    if (!d.expanded || typeof d.expanded !== 'object') d.expanded = {};
-                    if (typeof d.collapsed !== 'boolean') d.collapsed = false;   // 面板整体折叠态（v4.7.0 新增）
-                    return d;
+                const raw = GM_getValue(STORAGE_FOLDER_DATA, 'null');
+                const d = raw == null || raw === '' || raw === 'null' ? emptyData() : JSON.parse(raw);
+                if (!Array.isArray(d?.folders) || !d.folders.every(f => typeof f?.id === 'string' && typeof f.name === 'string')
+                    || !isRecord(d.links) || !Object.values(d.links).every(id => typeof id === 'string')) {
+                    throw new Error('文件夹数据格式错误');
                 }
-            } catch (e) { /* ignore */ }
-            return { folders: [], links: {}, expanded: {}, collapsed: false };
+                if (!isRecord(d.expanded)) d.expanded = {};
+                if (typeof d.collapsed !== 'boolean') d.collapsed = false;
+                saveFrozen = warned = false;   // 跨标签同步重新读到有效数据时恢复保存
+                return d;
+            } catch {
+                saveFrozen = true;
+                console.error('[deepseektool] 文件夹数据读取失败，已暂停保存以防覆盖');
+                return emptyData();
+            }
         }
         let data = loadData();
-        function saveData() { GM_setValue(STORAGE_FOLDER_DATA, JSON.stringify(data)); }
+        function saveData() {
+            if (saveFrozen) {
+                if (!warned) {
+                    warned = true;
+                    showToast('文件夹数据读取失败，已暂停保存。请检查存储后刷新，本次改动不会保留。', 5000);
+                }
+                return;
+            }
+            GM_setValue(STORAGE_FOLDER_DATA, JSON.stringify(data));
+        }
         let pinGroupCollapsed = !!GM_getValue(STORAGE_PIN_COLLAPSED, false);   // 原生「置顶」分组折叠态
 
         const genId = () => 'f_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -4498,7 +5164,7 @@
         };
         const linkSelector = 'a[href^="/a/chat/s/"]';
         const nativeLinks = () => document.querySelectorAll(linkSelector);
-        const nativeNodeFor = (sid) => document.querySelector(`a[href$="/s/${sid}"]`);
+        const nativeNodeFor = sid => Array.from(nativeLinks()).find(a => sessionIdOf(a) === sid);
 
         const PALETTE = ['#7aa2ff', '#ff9e7a', '#7affb0', '#ffd27a', '#d27aff', '#7affe0', '#ff7ab0', '#a0ff7a'];
         const folderColor = (id) => {
@@ -4876,9 +5542,7 @@
             }
             list.innerHTML = '';
 
-            // 树形：生成当前会话 on 状态快照
-            const currentOn = new Set();
-            { const h = location.pathname.match(/\/s\/([^/]+)/); if (h) currentOn.add(h[1]); }
+            const activeSid = currentSid();
 
             data.folders.forEach((f) => {
                 const sids = byFolder.get(f.id) || [];
@@ -4917,7 +5581,7 @@
                     for (const sid of sids) {
                         const native = bySession.get(sid);
                         if (!native) continue;
-                        const on = currentOn.has(sid);
+                        const on = activeSid === sid;
                         const cr = document.createElement('div');
                         cr.className = 'dsConvRow' + (on ? ' on' : '');
                         const bar = document.createElement('span');
@@ -4928,10 +5592,10 @@
                         cr.appendChild(cvT);
                         cvT.textContent = titleOf(native);
                         bindTitleTip(cvT, cvT.textContent);
-                        cr.addEventListener('click', (e) => {
-                            if (currentOn.has(sid)) return; // 已是当前会话：避免触发原生重载/回滚
-                            const n = nativeNodeFor(sid);
-                            if (n) n.click();
+                        cr.addEventListener('click', () => {
+                            // 路由变化与树重绘之间有延迟，不能用渲染时的高亮状态决定是否跳转。
+                            if (currentSid() === sid) return;
+                            nativeNodeFor(sid)?.click();
                         });
                         const out = document.createElement('button');
                         out.className = 'dsOut';
@@ -7993,6 +8657,83 @@
             cancelAnimationFrame(_settingsFabRaf);
             _settingsFabRaf = 0;
         },
+    });
+
+    // PR #2：发送图标自校准。空闲时不轮询；仅生成中或有页面更新时采样。
+    const replyReminder = (() => {
+        let timer, route, idleIcon, running, idleTicks, lastGrowth, burstStart, tail, length;
+        function reset() {
+            clearTimeout(timer);
+            timer = null;
+            route = location.pathname;
+            idleIcon = '';
+            running = false;
+            idleTicks = lastGrowth = burstStart = 0;
+            tail = null;
+            length = 0;
+        }
+        function schedule() {
+            if (!notifyOnDone || timer != null) return;
+            timer = setTimeout(() => {
+                timer = null;
+                try { sample(); }
+                catch (error) { reset(); console.error('[DS Toolbox] 回复状态检测失败', error); }
+            }, 250);
+        }
+        function finish() {
+            running = false;
+            idleTicks = lastGrowth = burstStart = 0;
+            if (!document.hidden) return;
+            // 不传输消息内容、会话地址或标题。扩展的可选权限由弹窗申请。
+            if (IS_EXTENSION_INSTANCE) {
+                chrome.runtime.sendMessage({ type: 'ds-reply-done' }).catch(error => console.warn('[DS Toolbox] 通知未发送', error));
+            } else if (typeof GM_notification === 'function') {
+                GM_notification({ title: 'DeepSeek', text: '回复已完成', timeout: 6000 });
+            }
+        }
+        function sample() {
+            if (route !== location.pathname) reset();
+            const input = findComposerInput();
+            const send = input && findComposerContainer(input)?.querySelector('[role=button].ds-button--primary');
+            const now = Date.now();
+            if (send) {
+                const icon = send.querySelector('svg path')?.getAttribute('d');
+                const disabled = send.classList.contains('ds-button--disabled') || send.getAttribute('aria-disabled') === 'true';
+                const empty = !String(input.value ?? input.textContent).trim();
+                if (!idleIcon && icon && (disabled || (!empty && !running))) idleIcon = icon;
+                const busy = !disabled && (idleIcon && icon ? icon !== idleIcon : empty);
+                if (busy) {
+                    running = true;
+                    idleTicks = 0;
+                    lastGrowth = now;
+                } else if (running && ++idleTicks >= 2) finish();
+            } else {
+                // 没有发送按钮时，只采信同一消息持续增长，避免虚拟列表换页误报。
+                idleTicks = 0;
+                const messages = document.querySelectorAll('.ds-message');
+                const node = messages[messages.length - 1];
+                const size = node?.textContent.length || 0;
+                if (node && node === tail && size > length) {
+                    if (!burstStart || now - lastGrowth > 1200) burstStart = now;
+                    lastGrowth = now;
+                    if (now - burstStart >= 5000) running = true;
+                } else if (node !== tail) burstStart = 0;
+                tail = node;
+                length = size;
+                if (running && now - lastGrowth >= 8000) finish();
+            }
+            if (running) schedule();
+        }
+        return { reset, schedule };
+    })();
+    runtime.register({
+        id: 'reply-reminder',
+        init() { replyReminder.reset(); replyReminder.schedule(); },
+        onSettingsChange(has) {
+            if (has(STORAGE_NOTIFY_DONE)) { replyReminder.reset(); replyReminder.schedule(); }
+        },
+        onMutation: replyReminder.schedule,
+        destroy: replyReminder.reset,
     });
 
     function observeDOM(signal) {

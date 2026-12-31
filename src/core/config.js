@@ -46,6 +46,16 @@
     let enablePreviewLines = false;
     let tableButtonsEnabled = true;
     let tableButtonsAlways = false;
+    const STORAGE_THINK_DISPLAY = 'deepseek_think_display_mode';
+    const STORAGE_THINK_PREVIEW_HEIGHT = 'deepseek_think_preview_height';
+    const STORAGE_THINK_PREVIEW_MIN = 'deepseek_think_preview_min';
+    const STORAGE_TABLE_KEEP_CITATIONS = 'deepseek_export_keep_cites';
+    const STORAGE_NOTIFY_DONE = 'deepseek_notify_done';
+    let thinkDisplayMode = 'legacy';
+    let thinkPreviewHeight = 200;
+    let thinkPreviewMin = 300;
+    let tableKeepCitations = true;
+    let notifyOnDone = false;
     let autoCollapseThinking = true;
     let simulateClickThinking = true;
     let tableThemeMode = 'auto';
@@ -93,6 +103,22 @@
         }],
         [STORAGE_TABLE_BUTTONS_ENABLED, key => { tableButtonsEnabled = GM_getValue(key, true); }],
         [STORAGE_TABLE_BUTTONS_ALWAYS, key => { tableButtonsAlways = GM_getValue(key, false); }],
+        // 保留没有模式键时的旧折叠偏好；兼容 PR 早期使用的 hidden。
+        [STORAGE_THINK_DISPLAY, key => {
+            const mode = GM_getValue(key, 'legacy');
+            thinkDisplayMode = mode === 'hidden' ? 'title'
+                : normalizeEnum(key, mode, ['legacy', 'preview', 'title', 'native'], 'legacy');
+        }],
+        [STORAGE_THINK_PREVIEW_HEIGHT, key => {
+            const n = GM_getValue(key, 200);
+            thinkPreviewHeight = Number.isFinite(n) ? Math.max(80, Math.min(500, Math.round(n))) : 200;
+        }],
+        [STORAGE_THINK_PREVIEW_MIN, key => {
+            const n = GM_getValue(key, 300);
+            thinkPreviewMin = Number.isFinite(n) ? Math.max(0, Math.round(n)) : 300;
+        }],
+        [STORAGE_TABLE_KEEP_CITATIONS, key => { tableKeepCitations = GM_getValue(key, true) !== false; }],
+        [STORAGE_NOTIFY_DONE, key => { notifyOnDone = GM_getValue(key, false) === true; }],
         [STORAGE_AUTO_COLLAPSE_THINKING, key => { autoCollapseThinking = GM_getValue(key, true); }],
         [STORAGE_SIMULATE_CLICK_THINKING, key => { simulateClickThinking = GM_getValue(key, true); }],
         [STORAGE_TABLE_THEME_MODE, key => { tableThemeMode = normalizeEnum(key, GM_getValue(key, 'auto'), ['auto', 'dual'], 'auto'); }],

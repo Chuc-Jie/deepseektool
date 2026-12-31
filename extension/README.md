@@ -29,7 +29,8 @@ npm run build:min    # 压缩版
 
 ```
 extension/
-  manifest.json        MV3 声明（storage + chat.deepseek.com）
+  manifest.json        MV3 声明（storage + chat.deepseek.com；notifications 可选）
+  notifications.js     后台回复完成提醒，仅处理本扩展对话页的固定事件，不读取消息正文
   popup.html/css/js    工具栏入口：打开设置面板 / 导出对话
   icons/icon.svg       品牌图标源（官方鲸鱼原图 + 环绕齿轮；构建生成 PNG，popup/面板复用）
   src/gm-shim.js       GM_* → chrome.* 兼容层

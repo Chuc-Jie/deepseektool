@@ -147,6 +147,30 @@ function startPopup(service, view, close) {
   return dispatch('connect');
 }
 
+// 可选权限必须由扩展页的手势直接申请，不能从网页内容脚本发起。
+async function bindReminder(api, doc) {
+  if (!api?.permissions || !api.storage?.local) return;
+  const box = doc.getElementById('notify-done');
+  const permission = { permissions: ['notifications'] };
+  const key = 'deepseek_notify_done';
+  const state = await api.storage.local.get(key);
+  box.checked = state[key] === true && await api.permissions.contains(permission);
+  doc.getElementById('reminder').hidden = false;
+  box.addEventListener('change', async () => {
+    box.disabled = true;
+    const requested = box.checked;
+    try {
+      box.checked = requested && await api.permissions.request(permission);
+      await api.storage.local.set({ [key]: box.checked });
+      if (requested && !box.checked) doc.getElementById('status').textContent = '未授权通知，提醒保持关闭';
+    } catch {
+      box.checked = !requested;
+      doc.getElementById('status').textContent = '提醒设置未保存，请重试';
+    } finally { box.disabled = false; }
+  });
+}
+
+bindReminder(globalThis.chrome, document).catch(error => console.warn('[DS Toolbox] 无法读取通知设置', error));
 startPopup(
   createTabService(globalThis.chrome),
   createPopupView(document),

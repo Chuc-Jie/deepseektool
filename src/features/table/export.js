@@ -12,6 +12,7 @@
 
             // 深拷贝表格：保留 colgroup，使导出图的列宽分配与页面一致
             const clone = getCleanTableClone(table, { keepColGroup: true });
+            cleanTableDecorations(clone, true);
             scaleCloneColumns(clone, srcW, targetW);
 
             // 收集页面上表格相关样式（全局注入 + DeepSeek 变量）；传入源表格以便抄其单元格文字色
@@ -160,6 +161,7 @@
     // rows/cells 按表格语义覆盖多 tbody、混合 th/td、tfoot，不把内嵌表行当作外层行。
     function tableTextRows(table, readCell) {
         const clone = getCleanTableClone(table);
+        cleanTableDecorations(clone, false);
         return Array.from(clone.rows, row => Array.from(row.cells, readCell)).filter(row => row.length);
     }
 
@@ -179,37 +181,76 @@
         if (!rows.length) { alert('无数据'); return; }
         rows.splice(1, 0, rows[0].map(() => '---'));
         const md = rows.map(r => '| ' + r.join(' | ') + ' |').join('\n');
-        navigator.clipboard.writeText(md)
-            .then(() => showToast('表格已复制为 Markdown'))
-            .catch(() => alert('复制失败，请手动复制'));
+        return copyTextWithFallback(md, '表格已复制为 Markdown');
     }
 
-    // 提取带 Markdown 行内语法（`code` / **加粗** / *斜体*）的单元格文本，并对管道符做转义；
-    // 单元格内的 <br> 因会破坏表格“一行一格”结构，这里折叠为普通空格（与 CSV 的换行保留策略不同）
-    function getCellTextForMarkdown(cell) {
+    async function copyTextWithFallback(text, successMsg) {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (_) {
+            const ta = document.createElement('textarea');
+            const active = document.activeElement;
+            let ok = false;
+            try {
+                ta.value = text;
+                ta.readOnly = true;
+                ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+                document.body.appendChild(ta);
+                ta.focus({ preventScroll: true });
+                ta.select();
+                ta.setSelectionRange(0, ta.value.length);
+                ok = document.execCommand('copy');
+            } catch (e) {
+                console.error('[deepseektool] 剪贴板兜底写入异常:', e);
+            } finally {
+                ta.remove();
+                active?.focus?.({ preventScroll: true });
+            }
+            if (!ok) { alert('复制失败，请手动复制'); return; }
+        }
+        showToast(successMsg);
+    }
+
+    // 先清外链图标，再处理引用，以免删除角标后丢失相邻图标的识别依据。
+    function cleanTableDecorations(clone, png) {
+        clone.querySelectorAll('span, sup, i, em, a').forEach(el => {
+            let prev = el.previousSibling;
+            while (prev?.nodeType === Node.TEXT_NODE && !prev.textContent.trim()) prev = prev.previousSibling;
+            if (/^[-–—]+$/.test(el.textContent.trim()) && prev?.matches?.('a[href]')) el.remove();
+        });
+        clone.querySelectorAll('a[href]').forEach(a => {
+            const cite = /^[-–—]\s*(\d{1,3})$/.exec(a.textContent.trim());
+            if (!cite || !a.getAttribute('href')) return;
+            if (png || !tableKeepCitations) a.remove();
+            else a.textContent = cite[1];
+        });
+    }
+
+    // 在单元格最外层统一处理换行和管道，避免嵌套元素重复转义。
+    function tableCellContent(cell, md) {
         let text = '';
-        cell.childNodes.forEach(n => {
+        for (const n of cell.childNodes) {
             if (n.nodeType === Node.TEXT_NODE) text += n.textContent;
             else if (n.nodeName === 'BR') text += '\n';
             else if (n.nodeType === Node.ELEMENT_NODE) {
-                if (n.tagName === 'CODE') text += '`' + n.textContent + '`';
-                else if (n.tagName === 'STRONG' || n.tagName === 'B') text += '**' + n.textContent + '**';
-                else if (n.tagName === 'EM' || n.tagName === 'I') text += '*' + n.textContent + '*';
-                else text += getCellTextForMarkdown(n);
+                if (n.tagName === 'A') {
+                    const href = n.getAttribute('href'), label = n.textContent.trim();
+                    if (!href || href === label) text += label;
+                    else text += md ? `[${label}](${href})` : `${label} (${href})`;
+                } else if (md && n.tagName === 'CODE') text += '`' + n.textContent + '`';
+                else {
+                    const mark = !md ? '' : ({ STRONG: '**', B: '**', EM: '*', I: '*' }[n.tagName] || '');
+                    text += mark + tableCellContent(n, md) + mark;
+                }
             }
-        });
-        return text.replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, ' ').trim()
-            .replace(/\|/g, '\\|');
+        }
+        return text;
+    }
+
+    function getCellTextForMarkdown(cell) {
+        return tableCellContent(cell, true).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
     }
 
     function getCellText(cell) {
-        let t = '';
-        cell.childNodes.forEach(n => {
-            if (n.nodeType === Node.TEXT_NODE) t += n.textContent;
-            else if (n.nodeName === 'BR') t += '\n';
-            else if (n.nodeType === Node.ELEMENT_NODE) t += getCellText(n);
-        });
-        // 保留 <br> 产生的换行，压缩其他空白字符
-        t = t.replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').trim();
-        return t;
+        return tableCellContent(cell, false).replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').trim();
     }

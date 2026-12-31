@@ -9,7 +9,10 @@
             features.set(feature.id, feature);
         }
         function call(feature, hook, arg) {
-            try { feature[hook]?.(arg); }
+            try {
+                const result = feature[hook]?.(arg);
+                result?.catch?.(error => console.error(`[DS Toolbox] ${feature.id}.${hook}`, error));
+            }
             catch (error) { console.error(`[DS Toolbox] ${feature.id}.${hook}`, error); }
         }
         function dispatch(hook, arg) {

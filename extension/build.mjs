@@ -52,7 +52,7 @@ const wrapUserscript = {
   },
 };
 
-const assets = ['manifest.json', 'popup.html', 'popup.css', 'popup.js'];
+const assets = ['manifest.json', 'popup.html', 'popup.css', 'popup.js', 'notifications.js'];
 
 // 独立脚本无需预构建。仅提取主题声明，将页面主题选择器映射到菜单的系统主题。
 function popupTheme(source) {

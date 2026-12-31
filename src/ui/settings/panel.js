@@ -305,6 +305,10 @@
                     document.querySelectorAll('.ds-markdown table').forEach(t => applyTableStyles(t));
                     showToast(value === 'scroll' ? '列过多时将横向滚动' : '列过多时将压缩进容器');
                 }, () => tableWidthAlgo !== 'smart'),
+                createToggleSetting('导出保留引用角标', 'Markdown 和 CSV 保留角标与链接；PNG 始终隐藏角标', tableKeepCitations, checked => {
+                    tableKeepCitations = checked;
+                    GM_setValue(STORAGE_TABLE_KEEP_CITATIONS, checked);
+                }),
                 createToggleSetting('导出图片圆角', '导出的图片四角是圆角；关闭后为直角（只影响 PNG 图片）', tableExportRounded, checked => {
                     tableExportRounded = checked;
                     GM_setValue(STORAGE_TABLE_EXPORT_ROUNDED, checked);
@@ -334,13 +338,33 @@
                     showToast('已清除记住的导出偏好');
                 }),
             ] },
-            { key: 'thinking', icon: 'brain', label: 'AI 思考折叠', sub: '「思考过程」自动收起，可随时展开', build: () => [
+            { key: 'thinking', icon: 'brain', label: 'AI 思考显示', sub: '预览、标题或原生显示', build: () => [
+                createSelectSetting('思考过程', '预览跟随新内容，向上滚动可暂停跟随。兼容模式沿用原有折叠设置。', [
+                    { value: 'preview', label: '定高预览' },
+                    { value: 'title', label: '只显示标题' },
+                    { value: 'native', label: '跟随官网' },
+                    { value: 'legacy', label: '兼容模式' },
+                ], thinkDisplayMode, value => {
+                    thinkDisplayMode = value;
+                    GM_setValue(STORAGE_THINK_DISPLAY, value);
+                    reapplyThinkingSections();
+                }),
+                createNumberSetting('预览最小高度', '不超过此高度不限制正文，填 0 表示始终使用预览', 'px', thinkPreviewMin, value => {
+                    thinkPreviewMin = value;
+                    GM_setValue(STORAGE_THINK_PREVIEW_MIN, value);
+                    reapplyThinkingSections();
+                }, { disabled: () => thinkDisplayMode !== 'preview' }),
+                createNumberSetting('预览窗口最高高度', '可设置为 80–500 px', 'px', thinkPreviewHeight, value => {
+                    thinkPreviewHeight = value;
+                    GM_setValue(STORAGE_THINK_PREVIEW_HEIGHT, value);
+                    reapplyThinkingSections();
+                }, { min: 80, max: 500, disabled: () => thinkDisplayMode !== 'preview' }),
                 createToggleSetting('自动折叠思考区域', 'AI 思考时自动收起「思考过程」；点标题可以展开，展开后本次不会自动收起', autoCollapseThinking, checked => {
                     autoCollapseThinking = checked;
                     GM_setValue(STORAGE_AUTO_COLLAPSE_THINKING, checked);
                     reapplyThinkingSections();
                     showToast(`自动折叠思考区域已${checked ? '开启' : '关闭'}${checked ? '' : '；已折叠的区域需手动展开'}`);
-                }),
+                }, () => thinkDisplayMode !== 'legacy'),
                 createSettingNote('向上滚动时内容可能轻微跳动：这是 DeepSeek 页面加载更早消息时的正常现象，和本功能无关，目前无法消除。'),
                 createToggleSetting('点击标题折叠', '开启后模拟点击标题来折叠，和官网交互一致；关闭后直接隐藏正文，点标题仍然可以展开', simulateClickThinking, checked => {
                     simulateClickThinking = checked;
@@ -350,7 +374,7 @@
                     cleanupThinkState();
                     reapplyThinkingSections();
                     showToast(`模拟点击折叠已${checked ? '开启' : '关闭'}`);
-                }),
+                }, () => thinkDisplayMode !== 'legacy' || !autoCollapseThinking),
             ] },
             { key: 'wide', icon: 'monitor', label: '宽屏模式', sub: '消息区加宽，宽度可调', build: () => [
                 createToggleSetting('启用宽屏布局', '消息区扩展至全宽，减少左右留白', wideScreen, checked => {
@@ -376,6 +400,14 @@
                 }, () => !wideScreen),
             ] },
             { key: 'chat', icon: 'send', label: '聊天发送', sub: '回车发送与快捷键', build: () => [
+                ...(isExtensionRuntime ? [createSettingNote('回复完成提醒可在浏览器工具栏的扩展菜单中开启，需允许系统通知。')] : [
+                    createToggleSetting('回复完成提醒', '仅在后台标签页提醒，不显示会话标题或内容。需脚本管理器支持系统通知。', notifyOnDone, checked => {
+                        notifyOnDone = checked;
+                        GM_setValue(STORAGE_NOTIFY_DONE, checked);
+                        replyReminder.reset();
+                        replyReminder.schedule();
+                    }, () => typeof GM_notification !== 'function'),
+                ]),
                 createToggleSetting('Ctrl+Enter 发送', '开启后 Ctrl+Enter 发送、Enter 换行；关闭后恢复官网默认（Enter 发送）', ctrlEnterEnabled, checked => {
                     ctrlEnterEnabled = checked;
                     notifyShortcutChange();
@@ -504,6 +536,12 @@
                 foldThreshold = 20; GM_setValue(STORAGE_FOLD_THRESHOLD, 20);
                 previewLines = 0; enablePreviewLines = false; GM_setValue(STORAGE_PREVIEW_LINES, 0);
                 tableButtonsEnabled = true; GM_setValue(STORAGE_TABLE_BUTTONS_ENABLED, true);
+                thinkDisplayMode = 'legacy'; GM_setValue(STORAGE_THINK_DISPLAY, 'legacy');
+                thinkPreviewHeight = 200; GM_setValue(STORAGE_THINK_PREVIEW_HEIGHT, 200);
+                thinkPreviewMin = 300; GM_setValue(STORAGE_THINK_PREVIEW_MIN, 300);
+                tableKeepCitations = true; GM_setValue(STORAGE_TABLE_KEEP_CITATIONS, true);
+                notifyOnDone = false; GM_setValue(STORAGE_NOTIFY_DONE, false);
+                replyReminder.reset();
                 autoCollapseThinking = true; GM_setValue(STORAGE_AUTO_COLLAPSE_THINKING, true);
                 simulateClickThinking = true; GM_setValue(STORAGE_SIMULATE_CLICK_THINKING, true);
                 tableThemeMode = 'auto'; GM_setValue(STORAGE_TABLE_THEME_MODE, 'auto');

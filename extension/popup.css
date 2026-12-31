@@ -87,6 +87,8 @@ footer {
 }
 .privacy svg { width: 14px; height: 14px; }
 #version { font-variant-numeric: tabular-nums; }
+#reminder:not([hidden]) { display: flex; align-items: center; gap: 6px; padding: 4px; cursor: pointer; }
+#notify-done { accent-color: var(--accent); }
 
 @media (prefers-reduced-motion: no-preference) {
   .action { transition: background-color .14s, transform .14s; }

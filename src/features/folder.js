@@ -4,19 +4,39 @@
     const folderUnit = (() => {
 
         /* ==================== 存储（沿用主脚本独立键 v2；v0.9.2 起数据结构含 expanded 展开态） ==================== */
+        // 不能把损坏的存储当作首次使用：后续任意一次保存都可能覆盖原分组。
+        const emptyData = () => ({ folders: [], links: {}, expanded: {}, collapsed: false });
+        const isRecord = value => value && typeof value === 'object' && !Array.isArray(value);
+        let saveFrozen = false, warned = false;
         function loadData() {
             try {
-                const d = JSON.parse(GM_getValue(STORAGE_FOLDER_DATA, 'null'));
-                if (d && Array.isArray(d.folders) && d.links) {
-                    if (!d.expanded || typeof d.expanded !== 'object') d.expanded = {};
-                    if (typeof d.collapsed !== 'boolean') d.collapsed = false;   // 面板整体折叠态（v4.7.0 新增）
-                    return d;
+                const raw = GM_getValue(STORAGE_FOLDER_DATA, 'null');
+                const d = raw == null || raw === '' || raw === 'null' ? emptyData() : JSON.parse(raw);
+                if (!Array.isArray(d?.folders) || !d.folders.every(f => typeof f?.id === 'string' && typeof f.name === 'string')
+                    || !isRecord(d.links) || !Object.values(d.links).every(id => typeof id === 'string')) {
+                    throw new Error('文件夹数据格式错误');
                 }
-            } catch (e) { /* ignore */ }
-            return { folders: [], links: {}, expanded: {}, collapsed: false };
+                if (!isRecord(d.expanded)) d.expanded = {};
+                if (typeof d.collapsed !== 'boolean') d.collapsed = false;
+                saveFrozen = warned = false;   // 跨标签同步重新读到有效数据时恢复保存
+                return d;
+            } catch {
+                saveFrozen = true;
+                console.error('[deepseektool] 文件夹数据读取失败，已暂停保存以防覆盖');
+                return emptyData();
+            }
         }
         let data = loadData();
-        function saveData() { GM_setValue(STORAGE_FOLDER_DATA, JSON.stringify(data)); }
+        function saveData() {
+            if (saveFrozen) {
+                if (!warned) {
+                    warned = true;
+                    showToast('文件夹数据读取失败，已暂停保存。请检查存储后刷新，本次改动不会保留。', 5000);
+                }
+                return;
+            }
+            GM_setValue(STORAGE_FOLDER_DATA, JSON.stringify(data));
+        }
         let pinGroupCollapsed = !!GM_getValue(STORAGE_PIN_COLLAPSED, false);   // 原生「置顶」分组折叠态
 
         const genId = () => 'f_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -26,7 +46,7 @@
         };
         const linkSelector = 'a[href^="/a/chat/s/"]';
         const nativeLinks = () => document.querySelectorAll(linkSelector);
-        const nativeNodeFor = (sid) => document.querySelector(`a[href$="/s/${sid}"]`);
+        const nativeNodeFor = sid => Array.from(nativeLinks()).find(a => sessionIdOf(a) === sid);
 
         const PALETTE = ['#7aa2ff', '#ff9e7a', '#7affb0', '#ffd27a', '#d27aff', '#7affe0', '#ff7ab0', '#a0ff7a'];
         const folderColor = (id) => {
@@ -404,9 +424,7 @@
             }
             list.innerHTML = '';
 
-            // 树形：生成当前会话 on 状态快照
-            const currentOn = new Set();
-            { const h = location.pathname.match(/\/s\/([^/]+)/); if (h) currentOn.add(h[1]); }
+            const activeSid = currentSid();
 
             data.folders.forEach((f) => {
                 const sids = byFolder.get(f.id) || [];
@@ -445,7 +463,7 @@
                     for (const sid of sids) {
                         const native = bySession.get(sid);
                         if (!native) continue;
-                        const on = currentOn.has(sid);
+                        const on = activeSid === sid;
                         const cr = document.createElement('div');
                         cr.className = 'dsConvRow' + (on ? ' on' : '');
                         const bar = document.createElement('span');
@@ -456,10 +474,10 @@
                         cr.appendChild(cvT);
                         cvT.textContent = titleOf(native);
                         bindTitleTip(cvT, cvT.textContent);
-                        cr.addEventListener('click', (e) => {
-                            if (currentOn.has(sid)) return; // 已是当前会话：避免触发原生重载/回滚
-                            const n = nativeNodeFor(sid);
-                            if (n) n.click();
+                        cr.addEventListener('click', () => {
+                            // 路由变化与树重绘之间有延迟，不能用渲染时的高亮状态决定是否跳转。
+                            if (currentSid() === sid) return;
+                            nativeNodeFor(sid)?.click();
                         });
                         const out = document.createElement('button');
                         out.className = 'dsOut';

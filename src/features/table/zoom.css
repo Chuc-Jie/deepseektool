@@ -1,0 +1,28 @@
+        /* 表格放大层：复用 .ds-markdown 的表格主题。 */
+        #ds-table-zoom-overlay {
+            position: fixed; inset: 0; z-index: 10001;
+            background: rgba(0,0,0,.45); backdrop-filter: blur(6px);
+            display: flex; align-items: center; justify-content: center;
+        }
+        #ds-table-zoom-box {
+            box-sizing: border-box;
+            max-width: 75vw; max-height: 84vh; overflow: auto; overscroll-behavior: contain;
+            padding: 16px; border-radius: 10px; background: #fff;
+            box-shadow: 0 12px 40px rgba(0,0,0,.18), 0 4px 12px rgba(0,0,0,.08);
+        }
+        body.dark #ds-table-zoom-box { background: #1a1a24; }
+        #ds-table-zoom-box .ds-markdown { margin: 0; }
+        /* 单元格换行 + 不可断内容兜底（white-space 由 JS 分阶段切：量宽度时必须 nowrap） */
+        #ds-table-zoom-box .ds-markdown th, #ds-table-zoom-box .ds-markdown td {
+            box-sizing: border-box; overflow-wrap: anywhere; word-break: break-word;
+        }
+        #ds-table-zoom-box .ds-markdown img { max-width: 100%; }
+        /* 关闭钮挂在遮罩上（不是内容盒）：内容盒自己会滚，绝对定位在里面会跟着滚走 */
+        #ds-table-zoom-close {
+            position: absolute; top: 22px; right: 26px;
+            width: 32px; height: 32px; border: none; border-radius: 8px;
+            background: rgba(255,255,255,.14); color: #fff;
+            font-size: 20px; line-height: 1; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+        }
+        #ds-table-zoom-close:hover { background: rgba(255,255,255,.26); }

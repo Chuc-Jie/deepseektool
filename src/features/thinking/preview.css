@@ -1,0 +1,17 @@
+/* 不搬动 React 子节点；已有正文容器直接限高，平铺结构用吸顶标题。 */
+.ds-think-preview {
+    display: block !important;
+    min-height: 0 !important;
+    max-height: clamp(80px, var(--ds-think-preview-height, 200px), 500px) !important;
+    overflow: hidden auto !important;
+    overflow-anchor: none;
+    box-sizing: border-box;
+}
+.ds-think-preview > .ds-think-preview-head {
+    position: sticky !important;
+    top: 0;
+    z-index: 1;
+    background-color: white;
+}
+body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121; }
+.ds-think-title-only { display: none !important; }

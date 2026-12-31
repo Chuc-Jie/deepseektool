@@ -46,15 +46,16 @@
         return item;
     }
 
-    function createNumberSetting(labelText, description, unit, currentValue, onChange) {
+    function createNumberSetting(labelText, description, unit, currentValue, onChange, { min = 0, max, disabled } = {}) {
         const wrap = document.createElement('div');
         wrap.className = 'ds-number-field';
         const input = document.createElement('input');
-        input.type = 'number'; input.value = currentValue; input.min = 0; input.step = 1;
+        input.type = 'number'; input.value = currentValue; input.min = min; input.step = 1;
+        if (max !== undefined) input.max = max;
         input.className = 'ds-panel-input';
         input.addEventListener('change', () => {
             let val = parseInt(input.value, 10);
-            if (isNaN(val) || val < 0) val = 0;
+            val = Number.isFinite(val) ? Math.min(max ?? Infinity, Math.max(min, val)) : min;
             input.value = val;
             onChange(val);
             refreshPanelDeps();
@@ -66,7 +67,7 @@
             u.textContent = unit;
             wrap.appendChild(u);
         }
-        return createSettingRow(labelText, description, wrap);
+        return createSettingRow(labelText, description, wrap, disabled);
     }
 
     function createToggleSetting(labelText, description, checked, onToggle, disabled) {

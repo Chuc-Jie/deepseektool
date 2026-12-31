@@ -13,6 +13,7 @@
         let forwarded = null;
         function onKey(e) {
             if (e === forwarded || e.target?.tagName !== 'TEXTAREA' || e.key !== 'Enter') return;
+            if (e.isComposing || e.keyCode === 229) return;
             if (e.ctrlKey || e.metaKey) {
                 e.preventDefault();
                 e.stopPropagation();

@@ -376,6 +376,7 @@
     }
 
     function applyTableStyles(table) {
+        if (table.closest('#ds-table-zoom-overlay')) return;
         // 流式构建中可能只出现了 <table> 还没有任何单元格：此时无从对齐列宽，直接跳过。
         // 指纹状态机会在单元格出现后（指纹变化）重新调度，不会永久漏处理。
         if (!table.rows.length) return;

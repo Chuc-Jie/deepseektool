@@ -1,0 +1,13 @@
+/* 遮罩随预览高度缩小，不拦截选中或滚动。 */
+pre.ds-fold-preview { position: relative; }
+pre.ds-fold-preview::after {
+    content: ""; position: absolute; bottom: 0; left: 0; right: 0;
+    height: 48px; max-height: 45%; pointer-events: none; z-index: 1;
+    background: linear-gradient(to bottom, transparent, var(--ds-fold-mask-bg, var(--dsw-alias-markdown-code-block-banner, #f9fafb)));
+}
+body.dark pre.ds-fold-preview::after {
+    --ds-fold-mask-bg: var(--dsw-alias-markdown-code-block-banner, #1e1e2d);
+}
+html.ds-code-bg body:not(.dark) .md-code-block pre.ds-fold-preview::after {
+    --ds-fold-mask-bg: var(--ds-code-bg);
+}

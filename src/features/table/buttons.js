@@ -4,8 +4,17 @@
     const _btnsOfTable = new WeakMap();   // table → 按钮容器
     const _tableOfBtns = new WeakMap();   // 按钮容器 → table
 
+    // 导出函数既可能同步抛出，也可能返回 rejected Promise。
+    async function runTableExport(fn, table, label) {
+        try { await fn(table); }
+        catch (e) {
+            console.error('[deepseektool] ' + label + '导出异常:', e);
+            alert(label + '导出失败：' + (e?.message || e));
+        }
+    }
+
     function addButtonsToTable(table) {
-        if (!tableButtonsEnabled) return;
+        if (!tableButtonsEnabled || table.closest('#ds-table-zoom-overlay')) return;
         const existing = _btnsOfTable.get(table);
         const host = table.closest('.ds-markdown') || table.parentElement;
         if (!host) return;
@@ -28,6 +37,7 @@
 
         // 导出按钮图标：内联 SVG data URI（与面板图标同源），不依赖远程图标服务。
         const TABLE_EXPORT_ICON_BODIES = {
+            zoom: '<path d="M5 5h5V3H3v7h2V5m14 0v5h2V3h-7v2h5M5 19v-5H3v7h7v-2H5m14 0h-5v2h7v-7h-2v5z"/>',
             png: '<path d="M19 19H5V5h14m0-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2m-5.04 9.29l-2.75 3.54l-1.96-2.36L6.5 17h11z"/>',
             csv: '<path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8zm4 18H6V4h7v5h5zm-8-1l2-4H9v-5h6v5l-2 4z"/>',
             md: '<path d="M20.56 18H3.44C2.65 18 2 17.37 2 16.59V7.41C2 6.63 2.65 6 3.44 6h17.12c.79 0 1.44.63 1.44 1.41v9.18c0 .78-.65 1.41-1.44 1.41M6.81 15.19v-3.66l1.92 2.35l1.92-2.35v3.66h1.93V8.81h-1.93l-1.92 2.35l-1.92-2.35H4.89v6.38zM19.69 12h-1.92V8.81h-1.92V12h-1.93l2.89 3.28z"/>',
@@ -41,6 +51,8 @@
         const makeExportBtn = (emoji, icon, tooltip, onClick) => {
             const b = document.createElement('button');
             b.className = 'internal-export-btn';
+            b.type = 'button';
+            b.setAttribute('aria-label', tooltip);
             b.setAttribute('data-tooltip', tooltip);
             const showEmoji = () => { b.innerHTML = ''; b.textContent = emoji; };
             const im = document.createElement('img');
@@ -54,11 +66,12 @@
             return b;
         };
 
-        const pngBtn = makeExportBtn('📸', 'png', '导出为 PNG', () => exportTableAsPNG(table));
-        const csvBtn = makeExportBtn('📄', 'csv', '导出为 CSV', () => exportTableAsCSV(table));
-        const mdBtn  = makeExportBtn('📝', 'md', '导出为 Markdown', () => exportTableAsMD(table));
+        const pngBtn = makeExportBtn('📸', 'png', '导出为 PNG', () => runTableExport(exportTableAsPNG, table, 'PNG'));
+        const csvBtn = makeExportBtn('📄', 'csv', '导出为 CSV', () => runTableExport(exportTableAsCSV, table, 'CSV'));
+        const mdBtn  = makeExportBtn('📝', 'md', '导出为 Markdown', () => runTableExport(exportTableAsMD, table, 'Markdown'));
+        const zoomBtn = makeExportBtn('⛶', 'zoom', '放大查看（只读，Esc / 点空白关闭）', () => openTableZoom(table));
 
-        bc.appendChild(pngBtn); bc.appendChild(csvBtn); bc.appendChild(mdBtn);
+        bc.appendChild(pngBtn); bc.appendChild(csvBtn); bc.appendChild(mdBtn); bc.appendChild(zoomBtn);
         host.appendChild(bc);
         _btnsOfTable.set(table, bc);
         _tableOfBtns.set(bc, table);
@@ -105,7 +118,7 @@
         const viewportRight = document.documentElement.clientWidth;
         const maxLeft = Math.max(0, Math.min(hostW, viewportRight - mr.left - btnW));
         const left = Math.min(tr.right - mr.left, maxLeft);
-        const h = bc.offsetHeight || 112;   // 3×32 + 2×8，未完成布局时兜底
+        const h = bc.offsetHeight || 152;   // 4×32 + 3×8，未完成布局时兜底
         const list = host.closest('.ds-virtual-list')?.getBoundingClientRect();
         const top = Math.max(list?.top ?? 0, window.visualViewport?.offsetTop ?? 0);
         const bottom = Math.min(readingBottom ?? getReadingBottom(), list?.bottom ?? Infinity) - 12;

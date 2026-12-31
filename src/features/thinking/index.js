@@ -154,21 +154,32 @@
         }, 150);
     }
 
-    function stopThinking() {
+    function stopLegacyThinking() {
         clearTimeout(thoughtTimer);
         thoughtTimer = null;
         pendingThoughts.clear();
         document.removeEventListener('click', onThinkClickCapture, true);
         _thinkClickBound = false;
     }
+    function stopThinking() {
+        stopLegacyThinking();
+        thinkPreview.stop();
+        removeThinkCssStyle();
+        cleanupThinkState();
+    }
     runtime.register({
         id: 'thinking',
         init() { cleanupThinkState(); reapplyThinkingSections(); },
         onSettingsChange(has) {
             if (has(STORAGE_SIMULATE_CLICK_THINKING)) cleanupThinkState();
-            if (has(STORAGE_AUTO_COLLAPSE_THINKING, STORAGE_SIMULATE_CLICK_THINKING)) reapplyThinkingSections();
+            if (has(STORAGE_AUTO_COLLAPSE_THINKING, STORAGE_SIMULATE_CLICK_THINKING,
+                STORAGE_THINK_DISPLAY, STORAGE_THINK_PREVIEW_HEIGHT, STORAGE_THINK_PREVIEW_MIN)) reapplyThinkingSections();
         },
         onMutation({ records, added }) {
+            if (thinkDisplayMode !== 'legacy') {
+                thinkPreview.onMutation(records, added);
+                return;
+            }
             if (!autoCollapseThinking) return;
             for (const record of records) {
                 const target = record.type === 'characterData' ? record.target.parentElement : record.target;

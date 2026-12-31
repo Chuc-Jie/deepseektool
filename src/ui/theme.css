@@ -24,7 +24,6 @@
         .ds-md-selection-active .ds-code-export-btn { display: none !important; }
         pre.ds-fold-hidden { display: none !important; }
         pre.ds-fold-preview { max-height: var(--ds-fold-limit) !important; overflow: hidden !important; }
-        .ds-fold-preview::after { content: " ..."; display: block; text-align: center; color: inherit; opacity: 0.6; margin-top: 4px; }
 
         /* ===== 页面内设置入口（右下角悬浮按钮） =====
            位置与常见悬浮设置按钮一致：right 48 / bottom 25、38×38；

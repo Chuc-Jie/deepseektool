@@ -23,17 +23,19 @@
             if (!table.isConnected) continue;
             const container = table.closest('.ds-markdown');
             if (!container) continue;
-            container.style.overflowX = 'visible';
-            container.style.maxWidth = '100%';
-            applyTableStyles(table);
-            addButtonsToTable(table);
-            trackTable(table);
-            _tableFingerprints.add(table);
+            try {
+                container.style.overflowX = 'visible';
+                container.style.maxWidth = '100%';
+                applyTableStyles(table);
+                addButtonsToTable(table);
+                trackTable(table);
+                _tableFingerprints.add(table);
+            } catch (error) { console.error('[DS Toolbox] 表格布局失败', error); }
         }
     }
 
     function queueTable(table) {
-        if (!table.isConnected || !table.closest('.ds-markdown')) return;
+        if (!table.isConnected || !table.closest('.ds-markdown') || table.closest('#ds-table-zoom-overlay')) return;
         _tableFingerprints.delete(table);
         dirtyTables.add(table);
         clearTimeout(tableIdleTimer);
@@ -79,7 +81,7 @@
     function processAllTables() {
         ensureTableWidthObserver();
         document.querySelectorAll('.ds-markdown table').forEach(table => {
-            if (!_tableFingerprints.has(table)) dirtyTables.add(table);
+            if (!table.closest('#ds-table-zoom-overlay') && !_tableFingerprints.has(table)) dirtyTables.add(table);
         });
         layoutDirtyTables();
     }

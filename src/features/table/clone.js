@@ -6,6 +6,11 @@
         const keepColGroup = !!(opts && opts.keepColGroup);
         const clone = table.cloneNode(true);
         resetTableHead(clone.tHead);
+        clone.querySelectorAll('.ds-fold-btn-wrapper, .ds-fold-btn, .ds-code-export-btn').forEach(el => el.remove());
+        clone.querySelectorAll('pre').forEach(pre => {
+            pre.classList.remove('ds-fold-preview', 'ds-fold-hidden');
+            pre.style.removeProperty('--ds-fold-limit');
+        });
         // 恢复默认可见性，并移除导出按钮容器与脚本注入标记
         clone.style.opacity = '1';
         const btns = clone.querySelector('.table-internal-buttons');

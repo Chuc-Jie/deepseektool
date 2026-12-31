@@ -48,7 +48,7 @@
             preEl.classList.add('ds-fold-hidden');
         }
         const iconDiv = btn.querySelector('.fold-icon');
-        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_UP;
+        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_DOWN;
         btn.querySelector('span').textContent = btnTextUnfold;
         btn.setAttribute('aria-label', '展开代码块');
     }
@@ -56,7 +56,7 @@
     function expandBlock(preEl, btn) {
         clearCodeFold(preEl);
         const iconDiv = btn.querySelector('.fold-icon');
-        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_DOWN;
+        if (iconDiv) iconDiv.innerHTML = ICON_CHEVRON_UP;
         btn.querySelector('span').textContent = btnTextFold;
         btn.setAttribute('aria-label', '折叠代码块');
     }
@@ -99,10 +99,21 @@
                 if (!pre.isConnected || !button?.isConnected || !(foldThreshold > 0)) continue;
                 if (getLineCount(pre) <= foldThreshold) continue;
                 streamButtons.delete(pre);
-                collapseBlock(pre, button);
+                changeCodeFold(pre, button, true);
             }
             growingBlocks.clear();
         });
+    }
+
+    // 手动切换和流式越过阈值都以已挂载按钮为锚；不拦截页面自己的滚动方法。
+    function changeCodeFold(pre, button, collapse) {
+        const top = button.getBoundingClientRect().top;
+        const list = pre.closest('.ds-virtual-list');
+        const scroller = list && list.scrollHeight > list.clientHeight ? list : document.scrollingElement;
+        if (collapse) collapseBlock(pre, button);
+        else expandBlock(pre, button);
+        const dy = button.getBoundingClientRect().top - top;
+        if (scroller && Math.abs(dy) > 1) scroller.scrollTop += dy;
     }
 
     function createFoldButton(preEl) {
@@ -110,6 +121,7 @@
         streamButtons.delete(preEl);
         const btn = document.createElement('button');
         btn.className = 'ds-fold-btn';
+        btn.type = 'button';
         const iconDiv = document.createElement('div');
         iconDiv.className = 'fold-icon';
         btn.appendChild(iconDiv);
@@ -123,8 +135,7 @@
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             streamButtons.delete(preEl);
-            if (preEl.matches('.ds-fold-preview, .ds-fold-hidden')) expandBlock(preEl, btn);
-            else collapseBlock(preEl, btn);
+            changeCodeFold(preEl, btn, !preEl.matches('.ds-fold-preview, .ds-fold-hidden'));
         });
         return btn;
     }

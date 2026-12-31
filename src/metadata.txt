@@ -11,6 +11,7 @@
 // @match        https://chat.deepseek.com/*
 // @match        https://www.deepseek.com/*
 // @match        https://deepseek.com/*
+// @grant        GM_notification
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue

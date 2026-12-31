@@ -289,6 +289,32 @@ async function measure(page, userscript) {
     }
     await page.keyboard.press('Escape');
     console.log('resize + shortcut lifecycle OK');
+    await page.locator('[aria-label^="放大查看"]').first().evaluate(el => el.click());
+    const zoom = page.locator('#ds-table-zoom-box');
+    await zoom.waitFor();
+    assert.equal(await zoom.locator('table').count(), 1);
+    assert.equal(await zoom.locator('.table-internal-buttons').count(), 0);
+    assert.ok((await zoom.boundingBox()).width <= page.viewportSize().width * 0.75 + 1);
+    await page.keyboard.press('Escape');
+    await zoom.waitFor({ state: 'detached' });
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend',
+        '<div class=ds-message><section><div><span>正在思考</span></div><div id=think-box><div class=ds-think-content style="height:600px">推理</div></div></section></div>'));
+    await page.locator('#ds-settings-fab').click();
+    const mode = value => page.locator(`.ds-custom-select-option[data-value="${value}"]`).first().evaluate(el => el.click());
+    const previewInput = page.locator('.ds-setting-item').filter({ hasText: '预览窗口最高高度' }).locator('input');
+    assert.ok(await previewInput.isDisabled());
+    await mode('preview');
+    assert.ok(await previewInput.isEnabled());
+    await previewInput.evaluate(el => { el.value = '999'; el.dispatchEvent(new Event('change')); });
+    assert.equal(await previewInput.inputValue(), '500');
+    assert.equal(await page.locator('#think-box').evaluate(el => el.clientHeight), 500);
+    await mode('title');
+    assert.equal(await page.locator('#think-box').evaluate(el => el.clientHeight), 0);
+    await mode('native');
+    assert.equal(await page.locator('#think-box').evaluate(el => el.clientHeight), 600);
+    await mode('legacy');
+    await page.keyboard.press('Escape');
+    console.log('zoom + Esc, preview height, title-only, native and legacy OK');
     await dragWidth(page);
     await follow(page);
     console.log(userscript ? 'userscript' : 'MV3', '40 tables: changed 1, shortcut 0, remount OK');
