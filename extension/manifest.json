@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "DeepSeek 功能增强工具箱",
   "short_name": "DS 工具箱",
-  "version": "5.11.0",
+  "version": "5.11.1",
   "description": "DeepSeek 对话页增强：代码块折叠与导出、表格放大与导出、对话导出、思考预览与折叠、可选后台回复提醒、文件夹分组、宽屏模式。",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],

@@ -13,3 +13,7 @@ waitadd/
 
 node_modules/
 dist/
+
+# Local screenshot working files
+/scriptcat-originals/
+/shots-*/

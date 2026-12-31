@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DeepSeek 功能增强工具箱
 // @namespace    https://github.com/Chuc-Jie/deepseektool
-// @version      5.11.0
+// @version      5.11.1
 // @description  为 DeepSeek 对话页提供统一控制面板：代码块折叠与外观、代码块导出为图片（8 项样式可调）、表格放大与列宽自适应、长表表头跟随与 PNG/CSV/Markdown 导出（列宽方式 / 表格宽度 / 溢出策略 / 表头对齐可调）、对话导出为 Markdown / JSON（勾选 + 9 套模板）、AI 思考预览与折叠、可选后台回复完成提醒、对话文件夹分组、宽屏模式（滑轨或聊天区两侧拖动调宽）与 Ctrl+Enter 发送。设置即时生效、无需刷新。
 // @tag          工具
 // @tag          优化
@@ -474,7 +474,7 @@
 
         /* ===== 分区定义（控件工厂返回完整行式 .ds-setting-item） ===== */
         // 关于页版本：扩展发行线独立（manifest.version），userscript 仍显示脚本版本。
-        // 不硬编码扩展版本，避免每次发版漏改；userscript 环境读不到 chrome.runtime 时回退 5.11.0。
+        // 不硬编码扩展版本，避免每次发版漏改；userscript 环境读不到 chrome.runtime 时回退 5.11.1。
         const aboutVersion = (() => {
             if (isExtensionRuntime) {
                 try {
@@ -485,7 +485,7 @@
                     if (v) return v;
                 } catch (e) { /* 忽略：回退到脚本版本 */ }
             }
-            return '5.11.0';
+            return '5.11.1';
         })();
 
         function createExportAction(label, description, action, onClick) {

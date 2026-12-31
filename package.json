@@ -1,6 +1,6 @@
 {
   "name": "deepseektool-extension",
-  "version": "5.11.0",
+  "version": "5.11.1",
   "private": true,
   "description": "DeepSeek 功能增强工具箱 — Chrome MV3 扩展构建",
   "scripts": {

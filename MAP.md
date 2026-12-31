@@ -1,6 +1,6 @@
 # DeepSeek 功能增强工具箱 — 代码地图（MAP）
 
-> 依据 [源码清单](src/modules.json) 与生成脚本（@version 5.11.0）整理。开发步骤见 [源码指南](src/README.md)，测试入口见 [验证台](tests/README.md)。
+> 依据 [源码清单](src/modules.json) 与生成脚本（@version 5.11.1）整理。开发步骤见 [源码指南](src/README.md)，测试入口见 [验证台](tests/README.md)。
 
 从问题定位源码时，先查 §2 的存储键和 §3 的事件表，再到 §5 查看对应功能。§4 说明启动、变更和销毁，§6 用时序图串起设置与导出。下文相对源码路径以 `src/` 为根。
 
