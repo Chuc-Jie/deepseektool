@@ -5882,18 +5882,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         destroy() { if (folderRuntimeEnabled) folderUnit.off(); },
     });
 
-    // ==================== 对话导出（Markdown / JSON） ====================
-    // 对话 → Markdown / JSON 的完整导出链路。
-    //
-    // 链路：提取（页面 DOM → 语义 DOM）→ 规范化（公式/代码/列表/表格/噪音）
-    //       → 规则驱动转换（13 条规则，深度优先）→ 模板装饰 → 收尾归一 → Blob 下载
-    // JSON 走同一条提取与转换管线，只是把结果装进「一条消息一条记录」的结构，不再套模板。
-    //
-    // 若干刻意的设计取舍：
-    //   1. 自有属性统一带 data-ds-md-* 前缀，不与页面既有属性冲突；
-    //   2. 只依赖页面自身的 DOM 结构，不依赖任何注入式的运行时状态；
-    //   3. 转换引擎为自研规则表，不引入任何第三方 Markdown 库。
-    const mdExportUnit = (() => {
+    function createMdCommon() {
         // ---------- 选择器（取真实页面实测结构） ----------
         const SEL = {
             MESSAGE: '.ds-message',
@@ -5921,6 +5910,45 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         // ---------- 基础工具 ----------
         const isEl = (n) => !!n && n.nodeType === Node.ELEMENT_NODE;
         const tag = (n) => (isEl(n) ? String(n.tagName || '').toLowerCase() : '');
+        const isInside = (el, tags) => { const set = new Set(tags.map(t => t.toLowerCase())); let p = el.parentElement; while (p) { if (set.has(tag(p))) return true; p = p.parentElement; } return false; };
+        const headingLevel = (t) => { const m = /^h([1-6])$/.exec(t); return m ? Number(m[1]) : 0; };
+        // ---------- 选择模式 ----------
+        // 勾选态：复选框注入 + 控制条 + 选中高亮。
+        const CLS = {
+            ACTIVE: 'ds-md-selection-active',
+            SCANNING: 'ds-md-selection-scanning',
+            CB_WRAP: 'ds-md-cb-wrap',
+            CB_USER: 'ds-md-cb-user',
+            CB_AI: 'ds-md-cb-ai',
+            CB: 'ds-md-checkbox',
+            SELECTED: 'ds-md-msg-selected',
+            SEL_USER: 'ds-md-msg-user',
+            SEL_AI: 'ds-md-msg-ai',
+            CONTROLS: 'ds-md-controls',
+            SELECT_ALL: 'ds-md-select-all',
+            SELECT_USER: 'ds-md-select-user',
+            SELECT_AI: 'ds-md-select-ai',
+            EXPORT_SEL: 'ds-md-export-selected',
+            CANCEL: 'ds-md-cancel-sel',
+            HINT: 'ds-md-sel-hint',
+            MODAL: 'ds-md-modal',
+            DIALOG: 'ds-md-dialog',
+            STEP_CONTENT: 'ds-md-step-content',
+            STEP_TEMPLATE: 'ds-md-step-template',
+            FMT_BTN: 'ds-md-fmt-btn',
+            TPL_CARD: 'ds-md-template-card',
+            REMEMBER: 'ds-md-remember',
+            BACK: 'ds-md-back',
+            ACTIONS: 'ds-md-dlg-actions',
+            CANCEL_DLG: 'ds-md-dlg-cancel',
+            TITLE: 'ds-md-dlg-title',
+            SUB: 'ds-md-dlg-sub',
+        };
+
+        return { SEL, ATTR, OWN_ATTR_PREFIX, CLS, isEl, tag, isInside, headingLevel };
+    }
+
+    function createMdConverter({ ATTR, isEl, tag, isInside, headingLevel }) {
         const lf = (s) => String(s).replace(/\r\n?/g, '\n');                       // CRLF → LF
         const stripNl = (s) => lf(s).replace(/^\n+/, '').replace(/\n+$/, '');     // 去首尾换行
         const maxRun = (s, ch) => { let best = 0, cur = 0; for (const c of s) { if (c === ch) { cur++; if (cur > best) best = cur; } else cur = 0; } return best; };
@@ -5931,9 +5959,6 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         // 表格单元格：换行折叠为空格 + 转义竖线
         const cellText = (s) => lf(s).replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim();
         const escLinkText = (s) => String(s).replace(/\\/g, '\\\\').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
-        const isInside = (el, tags) => { const set = new Set(tags.map(t => t.toLowerCase())); let p = el.parentElement; while (p) { if (set.has(tag(p))) return true; p = p.parentElement; } return false; };
-        const headingLevel = (t) => { const m = /^h([1-6])$/.exec(t); return m ? Number(m[1]) : 0; };
-
         // ---------- 转换引擎：13 条规则（顺序敏感） ----------
         // 规则表顺序决定了嵌套处理：先"吞内容"的块级，再行内。首个命中即用。
         function findCodeChild(el) {
@@ -6170,7 +6195,15 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 return lf(raw).replace(/\n{3,}/g, '\n\n').trim();
             },
         };
+        const toMarkdown = (wrap) => {
+            const md = converter.convert(wrap);
+            return md.trim() ? md.trim() : null;
+        };
 
+        return { toMarkdown };
+    }
+
+    function createMdContent({ SEL, ATTR, OWN_ATTR_PREFIX, isEl, tag, isInside }) {
         // ---------- 规范化：把 DeepSeek 的 DOM 洗成引擎认识的语义 DOM ----------
 
         // 表格外层滚动壳脱壳（.ds-scroll-area 会架空 table 的父子关系）
@@ -6447,11 +6480,10 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             return wrap;
         }
 
-        const toMarkdown = (wrap) => {
-            const md = converter.convert(wrap);
-            return md.trim() ? md.trim() : null;
-        };
+        return { resolveAiContent, collectReasoningNodes, resolveUserRoot, normalizeContent, wrapFromSource };
+    }
 
+    function createMdTemplates({ ATTR, tag, headingLevel }) {
         // ==================== 内容模板 ====================
         // 模板清单与装饰实现。
         // 装饰产出语义 DOM（h1/h2/p/blockquote），正好喂给上面的转换引擎直接得到 Markdown。
@@ -6637,7 +6669,23 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 onAi: () => { },
             },
         };
+        // 按选中内容返回可选模板清单：
+        // 只有提问（无回答）→ 问题清单类；否则 → 问答类
+        function templatesFor(hasUser, hasAi) {
+            const base = (hasUser && !hasAi) ? QUESTION_TEMPLATES : TEMPLATES;
+            return [TEMPLATE_PLAIN].concat(base);
+        }
+        const templateNameOf = (id) => {
+            if (!id) return '';
+            if (id === TEMPLATE_PLAIN.id) return TEMPLATE_PLAIN.name;
+            const hit = TEMPLATES.concat(QUESTION_TEMPLATES).find(t => t.id === id);
+            return hit ? hit.name : '';
+        };
 
+        return { TEMPLATE_PLAIN, TEMPLATES, QUESTION_TEMPLATES, TEMPLATE_DECORATORS, templatesFor, templateNameOf };
+    }
+
+    function createMdPreview({ OWN_ATTR_PREFIX }, { wrapFromSource }) {
         // ==================== 模板预览 ====================
         // 每张模板卡上方都有一段 132px 的「缩微排版预览」，用真实选中内容渲染，
         // 让用户在点之前就看懂模板长什么样。这里按同样思路实现，但复用自己的标准化 DOM。
@@ -6792,177 +6840,11 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             return fn ? fn() : '';
         }
 
-        // 按选中内容返回可选模板清单：
-        // 只有提问（无回答）→ 问题清单类；否则 → 问答类
-        function templatesFor(hasUser, hasAi) {
-            const base = (hasUser && !hasAi) ? QUESTION_TEMPLATES : TEMPLATES;
-            return [TEMPLATE_PLAIN].concat(base);
-        }
+        return { extractPreview, previewHtml };
+    }
 
-        // 采集当前对话的记录（键驱动）。虚拟列表下会先刷新可见消息的来源快照，
-        // 已滚过的消息保留早先的快照 —— 两者合起来才是「整段对话」。
-        function collectRecords() {
-            rememberMessages();
-            // pending：已虚拟化但尚未扫描时，窗口外还有消息（扫描后即为 0）
-            let pending = 0;
-            try {
-                if (isVirtualized() && !scanDone) {
-                    const sc = findScrollContainer();
-                    if (sc && maxScrollTop(sc) > 40) pending = -1;   // -1 = 数量未知
-                }
-            } catch (e) { pending = 0; }
-            return { keys: orderedKeys(), pending };
-        }
-
-        // ---------- 文件名生成 ----------
-        const FALLBACK_TITLE = 'DeepSeek对话';
-        function resolveTitle() {
-            let t = String(document.title || '').trim();
-            const SUFFIX = ' - DeepSeek';
-            if (t.endsWith(SUFFIX)) t = t.slice(0, -SUFFIX.length).trim();
-            return t || FALLBACK_TITLE;
-        }
-        const pad2 = (n) => String(n).padStart(2, '0');
-        // 文件名时间戳：YYYY-MM-DD-HH-mm（带时分，避免同日多次导出互相覆盖）
-        function formatExportDate(d) {
-            const t = (d instanceof Date && !Number.isNaN(d.getTime())) ? d : new Date();
-            return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}-${pad2(t.getHours())}-${pad2(t.getMinutes())}`;
-        }
-        // 空格→下划线、Windows 非法字符→下划线、截断到 limit 字（默认 50）
-        const FILENAME_MAX = 50;
-        function sanitizeFilename(name, limit) {
-            return (String(name == null ? '' : name).trim() || FALLBACK_TITLE)
-                .replace(/\s+/g, '_')
-                .replace(/[<>:"/\\|?*]/g, '_')
-                .substring(0, typeof limit === 'number' && limit > 0 ? limit : FILENAME_MAX);
-        }
-        function buildFilename(ext) {
-            const base = resolveTitle();
-            const stamp = mdExportAppendDate ? formatExportDate() : '';
-            // 时间戳必须原样保留：先按「总长 - 时间戳 - 连接符」截标题，再拼接。
-            // 若先拼后截（旧实现），长标题会把时间戳整段截掉，「避免重名覆盖」的承诺即失效。
-            if (!stamp) return sanitizeFilename(base) + '.' + ext;
-            const room = FILENAME_MAX - stamp.length - 1;
-            return sanitizeFilename(base, room > 0 ? room : FILENAME_MAX) + '-' + stamp + '.' + ext;
-        }
-        function download(text, filename, mime) {
-            const blob = new Blob([text], { type: mime || 'text/markdown;charset=utf-8' });   // 不写 BOM：Markdown / JSON 都按 UTF-8 原文
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            a.style.display = 'none';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            setTimeout(() => URL.revokeObjectURL(url), 100);
-        }
-
-        // opts: { includeReasoning, templateId, selectedKeys(Set<string>|null) }
-        // 注意：**没有**「仅导出 AI 回答」这类选项 —— 导出哪些消息由勾选态决定
-        //（勾选态已提供「全选提问 / 全选AI回答」）。在弹窗里再放一个同类开关会与之打架。
-        function buildMarkdown(opts) {
-            const o = opts && typeof opts === 'object' ? opts : {};
-            const includeReasoning = o.includeReasoning === true;
-            const templateId = o.templateId || null;
-            const sel = o.selectedKeys instanceof Set ? o.selectedKeys : null;
-
-            const { keys, pending } = collectRecords();
-            if (!keys.length) return { ok: false, error: '未找到对话消息，请确认已打开一个对话。' };
-
-            const list = sel ? keys.filter(k => sel.has(k)) : keys;
-            if (!list.length) return { ok: false, error: '没有选中的消息。' };
-
-            const recs = list.map(k => sourceCache.get(k)).filter(Boolean);
-            if (!recs.length) return { ok: false, error: '没有可导出的内容。' };
-
-            const hasUser = recs.some(r => r.role === 'user');
-            const hasAi = recs.some(r => r.role === 'assistant');
-            const dec = templateId && TEMPLATE_DECORATORS[templateId] ? TEMPLATE_DECORATORS[templateId] : null;
-
-            const parts = [];
-            let aiCount = 0, userCount = 0, reasoningFound = 0;
-            recs.forEach(rec => {
-                const wrap = wrapFromSource(rec.role, rec.src, { includeReasoning });
-                if (!wrap) return;
-                // 模板装饰：用户消息序号自增（供模板编号使用）
-                if (rec.role === 'user') userCount++;
-                if (dec) {
-                    const fn = rec.role === 'user' ? dec.onUser : dec.onAi;
-                    try { if (typeof fn === 'function') fn(wrap, userCount); } catch (e) { console.warn('[deepseektool] 模板装饰失败：', e); }
-                }
-                const md = toMarkdown(wrap);
-                if (!md) return;
-                if (rec.role === 'assistant') {
-                    aiCount++;
-                    // 「勾了导出思考过程却什么都没多」是高频困惑点 —— 统计实际命中数，交给提示层回显
-                    if (includeReasoning && rec.src && rec.src.reasoningHTML) reasoningFound++;
-                }
-                parts.push(md);
-            });
-            if (!parts.length) return { ok: false, error: '对话内容为空。' };
-            const head = '# ' + resolveTitle() + '\n\n';
-            const body = parts.join('\n\n---\n\n');
-            return { ok: true, md: head + body + '\n', count: parts.length, aiCount, pending, hasUser, hasAi, reasoningFound };
-        }
-
-        // ---------- JSON 导出 ----------
-        // 每条消息一条记录，content 为 Markdown 文本（保留代码块 / 表格 / 公式），
-        // reasoning 单独成字段 —— 消费方不必再靠分隔符或前缀去拆内容。
-        const JSON_SCHEMA = 'deepseektool.export.v1';
-        function reasoningMarkdown(src) {
-            if (!src || !src.reasoningHTML) return '';
-            const box = document.createElement('div');
-            box.innerHTML = src.reasoningHTML;
-            normalizeContent(document, box, {});
-            return toMarkdown(box) || '';
-        }
-        function buildJson(opts) {
-            const o = opts && typeof opts === 'object' ? opts : {};
-            const includeReasoning = o.includeReasoning === true;
-            const sel = o.selectedKeys instanceof Set ? o.selectedKeys : null;
-
-            const { keys, pending } = collectRecords();
-            if (!keys.length) return { ok: false, error: '未找到对话消息，请确认已打开一个对话。' };
-            const list = sel ? keys.filter(k => sel.has(k)) : keys;
-            if (!list.length) return { ok: false, error: '没有选中的消息。' };
-
-            const messages = [];
-            let reasoningFound = 0;
-            list.forEach(k => {
-                const rec = sourceCache.get(k);
-                if (!rec) return;
-                const wrap = wrapFromSource(rec.role, rec.src, { includeReasoning: false });
-                if (!wrap) return;
-                const content = toMarkdown(wrap);
-                if (!content) return;
-                const item = { index: messages.length, role: rec.role, content };
-                if (rec.role === 'assistant' && includeReasoning) {
-                    const reasoning = reasoningMarkdown(rec.src);
-                    if (reasoning) { item.reasoning = reasoning; reasoningFound++; }
-                }
-                messages.push(item);
-            });
-            if (!messages.length) return { ok: false, error: '对话内容为空。' };
-
-            const payload = {
-                schema: JSON_SCHEMA,
-                contentFormat: 'markdown',   // content / reasoning 都是 Markdown 文本，消费方按此解析
-                title: resolveTitle(),
-                url: String(location.href || ''),
-                exportedAt: new Date().toISOString(),
-                messageCount: messages.length,
-                messages,
-            };
-            return {
-                ok: true,
-                text: JSON.stringify(payload, null, 2) + '\n',
-                count: messages.length,
-                pending,
-                reasoningFound,
-            };
-        }
-
+    function createMdRecords({ SEL }, { resolveAiContent, collectReasoningNodes, resolveUserRoot }) {
+        const msgsInDom = () => [...document.querySelectorAll(SEL.MESSAGE)];
         // ---------- 稳定键 / 来源快照 / 全对话扫描 ----------
         // 三者配合才能把长对话导全：
         //
@@ -7100,16 +6982,14 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         }
 
         // 全对话扫描：逐步滚过整段对话，边滚边快照（滚到位置 → 等窗口稳定 → 采集）
-        async function scanAll() {
+        async function scanAll(onScanning) {
             if (scanDone) return true;
             const sc = findScrollContainer();
             if (!sc || maxScrollTop(sc) < 40) { scanDone = true; rememberMessages(); return true; }
             const original = sc.scrollTop;
             const step = Math.max(240, Math.floor(0.45 * sc.clientHeight));
             orderList.clear();                    // 按滚动顺序重建对话顺序
-            showNotice('正在扫描整段对话，请稍候…');
-            if (controlsEl) controlsEl.classList.add(CLS.SCANNING);
-            document.body.classList.add(CLS.SCANNING);
+            onScanning(true);
             try {
                 let pos = 0, guard = 0;
                 while (guard < 400) {
@@ -7136,9 +7016,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 sc.scrollTop = original;
                 await waitWindowStable(sc);
                 rememberMessages();               // 恢复视野后刷新一次可见消息
-                hideNotice();
-                if (controlsEl) controlsEl.classList.remove(CLS.SCANNING);
-                document.body.classList.remove(CLS.SCANNING);
+                onScanning(false);
             }
         }
 
@@ -7193,6 +7071,464 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             }
             return false;
         }
+        // 采集当前对话的记录（键驱动）。虚拟列表下会先刷新可见消息的来源快照，
+        // 已滚过的消息保留早先的快照 —— 两者合起来才是「整段对话」。
+        function collectRecords() {
+            rememberMessages();
+            // pending：已虚拟化但尚未扫描时，窗口外还有消息（扫描后即为 0）
+            let pending = 0;
+            try {
+                if (isVirtualized() && !scanDone) {
+                    const sc = findScrollContainer();
+                    if (sc && maxScrollTop(sc) > 40) pending = -1;   // -1 = 数量未知
+                }
+            } catch (e) { pending = 0; }
+            return { keys: orderedKeys(), pending };
+        }
+        function reset() {
+            sourceCache.clear();
+            orderList.clear();
+            scanDone = false;
+        }
+
+        // 非虚拟列表一次采集即可完成，只有虚拟列表需要启动滚动扫描。
+        function captureIfComplete() {
+            if (scanDone) return true;
+            if (isVirtualized()) return false;
+            scanDone = true;
+            rememberMessages();
+            return true;
+        }
+
+        return { reset, msgsInDom, stableKeyOf, rememberMessages, orderedKeys,
+            getRecord: key => sourceCache.get(key), collectRecords, captureIfComplete, scanAll,
+            isComplete: () => scanDone || !isVirtualized(), needsCodeViewSwitch, ensureCodeView };
+    }
+
+    function createMdFormats({ collectRecords, getRecord }, { toMarkdown },
+        { normalizeContent, wrapFromSource }, { TEMPLATE_DECORATORS, templateNameOf }) {
+        // ---------- 文件名生成 ----------
+        const FALLBACK_TITLE = 'DeepSeek对话';
+        function resolveTitle() {
+            let t = String(document.title || '').trim();
+            const SUFFIX = ' - DeepSeek';
+            if (t.endsWith(SUFFIX)) t = t.slice(0, -SUFFIX.length).trim();
+            return t || FALLBACK_TITLE;
+        }
+        const pad2 = (n) => String(n).padStart(2, '0');
+        // 文件名时间戳：YYYY-MM-DD-HH-mm（带时分，避免同日多次导出互相覆盖）
+        function formatExportDate(d) {
+            const t = (d instanceof Date && !Number.isNaN(d.getTime())) ? d : new Date();
+            return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}-${pad2(t.getHours())}-${pad2(t.getMinutes())}`;
+        }
+        // 空格→下划线、Windows 非法字符→下划线、截断到 limit 字（默认 50）
+        const FILENAME_MAX = 50;
+        function sanitizeFilename(name, limit) {
+            return (String(name == null ? '' : name).trim() || FALLBACK_TITLE)
+                .replace(/\s+/g, '_')
+                .replace(/[<>:"/\\|?*]/g, '_')
+                .substring(0, typeof limit === 'number' && limit > 0 ? limit : FILENAME_MAX);
+        }
+        function buildFilename(ext) {
+            const base = resolveTitle();
+            const stamp = mdExportAppendDate ? formatExportDate() : '';
+            // 时间戳必须原样保留：先按「总长 - 时间戳 - 连接符」截标题，再拼接。
+            // 若先拼后截（旧实现），长标题会把时间戳整段截掉，「避免重名覆盖」的承诺即失效。
+            if (!stamp) return sanitizeFilename(base) + '.' + ext;
+            const room = FILENAME_MAX - stamp.length - 1;
+            return sanitizeFilename(base, room > 0 ? room : FILENAME_MAX) + '-' + stamp + '.' + ext;
+        }
+        function download(text, filename, mime) {
+            const blob = new Blob([text], { type: mime || 'text/markdown;charset=utf-8' });   // 不写 BOM：Markdown / JSON 都按 UTF-8 原文
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.style.display = 'none';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 100);
+        }
+
+        // opts: { includeReasoning, templateId, selectedKeys(Set<string>|null) }
+        // 注意：**没有**「仅导出 AI 回答」这类选项 —— 导出哪些消息由勾选态决定
+        //（勾选态已提供「全选提问 / 全选AI回答」）。在弹窗里再放一个同类开关会与之打架。
+        function buildMarkdown(opts) {
+            const o = opts && typeof opts === 'object' ? opts : {};
+            const includeReasoning = o.includeReasoning === true;
+            const templateId = o.templateId || null;
+            const sel = o.selectedKeys instanceof Set ? o.selectedKeys : null;
+
+            const { keys, pending } = collectRecords();
+            if (!keys.length) return { ok: false, error: '未找到对话消息，请确认已打开一个对话。' };
+
+            const list = sel ? keys.filter(k => sel.has(k)) : keys;
+            if (!list.length) return { ok: false, error: '没有选中的消息。' };
+
+            const recs = list.map(k => getRecord(k)).filter(Boolean);
+            if (!recs.length) return { ok: false, error: '没有可导出的内容。' };
+
+            const hasUser = recs.some(r => r.role === 'user');
+            const hasAi = recs.some(r => r.role === 'assistant');
+            const dec = templateId && TEMPLATE_DECORATORS[templateId] ? TEMPLATE_DECORATORS[templateId] : null;
+
+            const parts = [];
+            let aiCount = 0, userCount = 0, reasoningFound = 0;
+            recs.forEach(rec => {
+                const wrap = wrapFromSource(rec.role, rec.src, { includeReasoning });
+                if (!wrap) return;
+                // 模板装饰：用户消息序号自增（供模板编号使用）
+                if (rec.role === 'user') userCount++;
+                if (dec) {
+                    const fn = rec.role === 'user' ? dec.onUser : dec.onAi;
+                    try { if (typeof fn === 'function') fn(wrap, userCount); } catch (e) { console.warn('[deepseektool] 模板装饰失败：', e); }
+                }
+                const md = toMarkdown(wrap);
+                if (!md) return;
+                if (rec.role === 'assistant') {
+                    aiCount++;
+                    // 「勾了导出思考过程却什么都没多」是高频困惑点 —— 统计实际命中数，交给提示层回显
+                    if (includeReasoning && rec.src && rec.src.reasoningHTML) reasoningFound++;
+                }
+                parts.push(md);
+            });
+            if (!parts.length) return { ok: false, error: '对话内容为空。' };
+            const head = '# ' + resolveTitle() + '\n\n';
+            const body = parts.join('\n\n---\n\n');
+            return { ok: true, md: head + body + '\n', count: parts.length, aiCount, pending, hasUser, hasAi, reasoningFound };
+        }
+
+        // ---------- JSON 导出 ----------
+        // 每条消息一条记录，content 为 Markdown 文本（保留代码块 / 表格 / 公式），
+        // reasoning 单独成字段 —— 消费方不必再靠分隔符或前缀去拆内容。
+        const JSON_SCHEMA = 'deepseektool.export.v1';
+        function reasoningMarkdown(src) {
+            if (!src || !src.reasoningHTML) return '';
+            const box = document.createElement('div');
+            box.innerHTML = src.reasoningHTML;
+            normalizeContent(document, box, {});
+            return toMarkdown(box) || '';
+        }
+        function buildJson(opts) {
+            const o = opts && typeof opts === 'object' ? opts : {};
+            const includeReasoning = o.includeReasoning === true;
+            const sel = o.selectedKeys instanceof Set ? o.selectedKeys : null;
+
+            const { keys, pending } = collectRecords();
+            if (!keys.length) return { ok: false, error: '未找到对话消息，请确认已打开一个对话。' };
+            const list = sel ? keys.filter(k => sel.has(k)) : keys;
+            if (!list.length) return { ok: false, error: '没有选中的消息。' };
+
+            const messages = [];
+            let reasoningFound = 0;
+            list.forEach(k => {
+                const rec = getRecord(k);
+                if (!rec) return;
+                const wrap = wrapFromSource(rec.role, rec.src, { includeReasoning: false });
+                if (!wrap) return;
+                const content = toMarkdown(wrap);
+                if (!content) return;
+                const item = { index: messages.length, role: rec.role, content };
+                if (rec.role === 'assistant' && includeReasoning) {
+                    const reasoning = reasoningMarkdown(rec.src);
+                    if (reasoning) { item.reasoning = reasoning; reasoningFound++; }
+                }
+                messages.push(item);
+            });
+            if (!messages.length) return { ok: false, error: '对话内容为空。' };
+
+            const payload = {
+                schema: JSON_SCHEMA,
+                contentFormat: 'markdown',   // content / reasoning 都是 Markdown 文本，消费方按此解析
+                title: resolveTitle(),
+                url: String(location.href || ''),
+                exportedAt: new Date().toISOString(),
+                messageCount: messages.length,
+                messages,
+            };
+            return {
+                ok: true,
+                text: JSON.stringify(payload, null, 2) + '\n',
+                count: messages.length,
+                pending,
+                reasoningFound,
+            };
+        }
+        function runExport(o, picked) {
+            const isJson = !!o && o.format === 'json';
+            let r;
+            try {
+                r = isJson
+                    ? buildJson({ includeReasoning: o.includeReasoning, selectedKeys: picked })
+                    : buildMarkdown({ includeReasoning: o.includeReasoning, templateId: o.templateId, selectedKeys: picked });
+            } catch (e) {
+                console.error('[deepseektool] 导出失败：', e);
+                showToast('导出失败：' + (e && e.message ? e.message : '未知错误'));
+                return false;
+            }
+            if (!r.ok) { showToast(r.error); return false; }
+            if (isJson) {
+                download(r.text, buildFilename('json'), 'application/json;charset=utf-8');
+                // 把实际生效的选项写进提示 —— 「怎么少了内容」这类疑问必须一眼可见，而不是静默发生
+                let jtip = `已导出 ${r.count} 条消息为 JSON`;
+                if (o.includeReasoning) {
+                    jtip += r.reasoningFound
+                        ? '（含思考过程，见 reasoning 字段）'
+                        : '；未发现「已思考」内容，需先在页面上展开过才会被导出';
+                }
+                if (r.pending < 0) jtip += '；对话较长，建议先点「全选」扫描后再导出';
+                showToast(jtip, (o.includeReasoning && !r.reasoningFound) || r.pending < 0 ? 5200 : 4200);
+                return true;
+            }
+            download(r.md, buildFilename('md'));
+            // 把实际生效的选项写进提示 —— 「怎么少了内容」这类疑问必须一眼可见，而不是静默发生
+            let tip = `已导出 ${r.count} 条消息为 Markdown`;
+            const extras = [];
+            if (o.includeReasoning) extras.push('含思考过程');
+            const tplName = templateNameOf(o.templateId);
+            if (tplName) extras.push('模板：' + tplName);
+            if (extras.length) tip += `（${extras.join(' · ')}）`;
+            // 勾了「导出思考过程」但一条都没取到 → 明确告知原因，不要静默无声
+            if (o.includeReasoning && !r.reasoningFound) {
+                tip += '；未发现「已思考」内容，需先在页面上展开过才会被导出';
+            }
+            if (r.pending < 0) tip += '；对话较长，建议先点「全选」扫描后再导出';
+            showToast(tip, (o.includeReasoning && !r.reasoningFound) || r.pending < 0 ? 5200 : 4200);
+            return true;
+        }
+
+        return { buildMarkdown, buildJson, runExport };
+    }
+
+    function createMdDialog({ CLS }, { orderedKeys, getRecord },
+        { TEMPLATE_PLAIN, TEMPLATES, QUESTION_TEMPLATES, templatesFor },
+        { extractPreview, previewHtml }) {
+        let dialogEl = null;
+        let dialogCleanup = null;
+        // ---------- 模态框（两步：导出内容 → 内容模板） ----------
+        // Markdown 进入模板选择，JSON 直接导出。记忆仅用于预填。
+        // 弹窗选项的唯一来源：用户上次勾了「记住我的选择」才生效；否则一律走硬编码默认值。
+        // 绝不回落读旧设置键 —— 那会让一个已从设置面板移除的开关继续隐形生效。
+        // 默认「导出思考过程 = 开」。
+        const DEFAULT_INCLUDE_REASONING = true;
+        const ALL_TEMPLATE_IDS = new Set(
+            [TEMPLATE_PLAIN.id].concat(TEMPLATES.map(t => t.id), QUESTION_TEMPLATES.map(t => t.id))
+        );
+        function currentPrefs() {
+            let saved = null;
+            try { saved = JSON.parse(GM_getValue(STORAGE_MD_EXPORT_PREFS, '') || 'null'); } catch (e) { saved = null; }
+            // 只有用户真的勾过「记住我的选择」才会有落库值；没有就用默认
+            const hasSaved = !!saved && typeof saved === 'object';
+            const s = hasSaved ? saved : {};
+            return {
+                includeReasoning: typeof s.includeReasoning === 'boolean' ? s.includeReasoning : DEFAULT_INCLUDE_REASONING,
+                templateId: ALL_TEMPLATE_IDS.has(s.templateId) ? s.templateId : TEMPLATE_PLAIN.id,
+                remember: s.remember === true,
+            };
+        }
+        function savePrefs(p) {
+            try { GM_setValue(STORAGE_MD_EXPORT_PREFS, JSON.stringify(p)); } catch (e) { /* 忽略 */ }
+        }
+        // 清除记忆 = 清掉「记住我的选择」+ 一并归零 v1 遗留键（否则老用户会一直被隐形开关影响）
+        function clearPrefs() {
+            try { GM_setValue(STORAGE_MD_EXPORT_PREFS, ''); } catch (e) { /* 忽略 */ }
+            LEGACY_MD_KEYS.forEach(k => { try { GM_setValue(k, false); } catch (e) { /* 忽略 */ } });
+        }
+        function openDialog(selectedKeys, onConfirm) {
+            // 从缓存取记录（可能包含已滚出视野的消息）—— 这正是长对话能导全的原因
+            const recs = orderedKeys().filter(k => selectedKeys.has(k)).map(k => getRecord(k)).filter(Boolean);
+            if (!recs.length) { showToast('请先选择要导出的消息'); return; }
+            closeDialog();
+
+            const hasUser = recs.some(r => r.role === 'user');
+            const hasAi = recs.some(r => r.role === 'assistant');
+            const nUser = recs.filter(r => r.role === 'user').length;
+            const nAi = recs.length - nUser;
+            const prefs = currentPrefs();
+            const tplList = templatesFor(hasUser, hasAi);
+            const previewTexts = extractPreview(recs);   // 模板卡缩微预览的素材（最多 2 组问答）
+
+            const modal = document.createElement('div');
+            modal.className = CLS.MODAL;
+            modal.innerHTML = `
+                <div class="${CLS.DIALOG}" role="dialog" aria-modal="true" aria-label="导出对话内容">
+                    <div class="ds-md-dlg-header">
+                        <h2 class="${CLS.TITLE}">选择导出内容</h2>
+                        <button type="button" class="ds-md-dlg-close" aria-label="关闭">✕</button>
+                    </div>
+                    <div class="ds-md-dlg-body">
+                        <div class="ds-md-step ${CLS.STEP_CONTENT}">
+                            <p class="${CLS.SUB}">即将导出 ${recs.length} 条消息（提问 ${nUser} 条 · 回答 ${nAi} 条）：</p>
+                            <div class="ds-md-field">
+                                <div class="ds-md-field-label">导出格式</div>
+                                <div class="ds-md-format-options">
+                                    <button type="button" class="${CLS.FMT_BTN} is-active" data-format="md"><span>Markdown</span></button>
+                                    <button type="button" class="${CLS.FMT_BTN}" data-format="json"><span>JSON</span></button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="ds-md-step ${CLS.STEP_TEMPLATE}" style="display:none">
+                            <div class="ds-md-tpl-head">
+                                <button type="button" class="${CLS.BACK}">‹ 返回</button>
+                                <p class="${CLS.SUB} ds-md-tpl-sub">点击所需模板即可导出：</p>
+                            </div>
+                            <div class="ds-md-template-options"></div>
+                        </div>
+                    </div>
+                    <div class="ds-md-dlg-footer">
+                        <div class="ds-md-footer-left">
+                            <label class="ds-md-opt"><input type="checkbox" class="ds-md-switch ds-md-chk-reasoning"><span>导出思考过程</span><em class="ds-md-hint">需页面上展开过「已思考」</em></label>
+                            <label class="${CLS.REMEMBER}"><input type="checkbox" class="ds-md-chk-remember"><span>记住我的选择，后续不再询问</span></label>
+                        </div>
+                        <div class="${CLS.ACTIONS}">
+                            <button type="button" class="${CLS.CANCEL_DLG}">重新选择</button>
+                        </div>
+                    </div>
+                </div>`;
+
+            const q = (s) => modal.querySelector('.' + s);
+            const stepContent = q(CLS.STEP_CONTENT);
+            const stepTemplate = q(CLS.STEP_TEMPLATE);
+            const titleEl = q(CLS.TITLE);
+            const subEl = q(CLS.SUB);
+            const tplSub = modal.querySelector('.ds-md-tpl-sub');
+            const tplBox = modal.querySelector('.ds-md-template-options');
+            const rememberWrap = q(CLS.REMEMBER);
+            const rememberChk = modal.querySelector('.ds-md-chk-remember');
+            const actions = q(CLS.ACTIONS);
+            const reasoningChk = modal.querySelector('.ds-md-chk-reasoning');
+            const backBtn = q(CLS.BACK);
+
+            // 预填（来自上次「记住我的选择」）
+            reasoningChk.checked = prefs.includeReasoning;
+            rememberChk.checked = prefs.remember;
+
+            const readOpts = () => ({
+                includeReasoning: !!reasoningChk.checked,
+                templateId: null,
+            });
+
+            const persist = (templateId) => {
+                // 未勾选 = 用户明确表示「这次不要记住」→ 必须把既有记忆清掉。
+                // 只做「不写入」会让上一轮的 remember:true 继续生效，下次仍然预填（隐形状态）。
+                if (!rememberChk.checked) {
+                    try { GM_setValue(STORAGE_MD_EXPORT_PREFS, ''); } catch (e) { /* 忽略 */ }
+                    return;
+                }
+                const o = readOpts();
+                savePrefs({ includeReasoning: o.includeReasoning, templateId, remember: true });
+            };
+
+            const finish = (templateId) => {
+                const o = readOpts();
+                o.templateId = templateId;
+                o.format = 'md';
+                persist(templateId);
+                closeDialog();
+                onConfirm(o);
+            };
+
+            // JSON 是结构化数据，没有「内容模板」这一层 → 点格式即导出，不进步 2。
+            // 因此这里**不写偏好**：remember 开关在步 1 是隐藏的，落库等于让看不见的控件改写记忆。
+            const finishJson = () => {
+                const o = readOpts();
+                o.templateId = null;
+                o.format = 'json';
+                closeDialog();
+                onConfirm(o);
+            };
+
+            const showContentStep = (animate) => {
+                stepContent.style.display = '';
+                stepTemplate.style.display = 'none';
+                titleEl.textContent = '选择导出内容';
+                subEl.textContent = `即将导出 ${recs.length} 条消息（提问 ${nUser} 条 · 回答 ${nAi} 条）：`;
+                actions.hidden = false;
+                rememberWrap.hidden = true;    // 步 1 还没选模板，无可记住的内容
+                modal.querySelector('.' + CLS.DIALOG).classList.remove('is-template-step');
+                // 仅「从模板步返回」时播滑入动画（首次打开不播）
+                if (animate) {
+                    stepContent.classList.add('step-slide-back');
+                    requestAnimationFrame(() => stepContent.classList.remove('step-slide-back'));
+                }
+            };
+            const showTemplateStep = () => {
+                stepContent.style.display = 'none';
+                stepTemplate.style.display = '';
+                titleEl.textContent = '选择内容模板';
+                if (tplSub) tplSub.textContent = '点击所需模板即可导出：';
+                actions.hidden = true;
+                rememberWrap.hidden = false;
+                modal.querySelector('.' + CLS.DIALOG).classList.add('is-template-step');
+                // 模板清单已按选中内容（是否只有提问）确定，与步 1 的选项无关
+                renderTemplates();
+                stepTemplate.classList.add('step-slide-in');
+                requestAnimationFrame(() => stepTemplate.classList.remove('step-slide-in'));
+            };
+
+            function renderTemplates() {
+                tplBox.innerHTML = '';
+                tplList.forEach(t => {
+                    const card = document.createElement('button');
+                    card.type = 'button';
+                    card.className = CLS.TPL_CARD;
+                    card.dataset.template = t.id;
+                    if (t.id === prefs.templateId) card.classList.add('is-remembered');
+                    // 结构：上半 = 132px 缩微预览，下半 = 名称 + 描述
+                    const pv = document.createElement('div');
+                    pv.className = 'ds-md-pv';
+                    pv.innerHTML = previewHtml(t.id, previewTexts);
+                    const info = document.createElement('div');
+                    info.className = 'ds-md-tpl-info';
+                    const nm = document.createElement('span');
+                    nm.className = 'ds-md-tpl-name';
+                    nm.textContent = t.name;
+                    const ds = document.createElement('span');
+                    ds.className = 'ds-md-tpl-desc';
+                    ds.textContent = t.desc;
+                    info.appendChild(nm);
+                    info.appendChild(ds);
+                    card.appendChild(pv);
+                    card.appendChild(info);
+                    card.addEventListener('click', () => finish(t.id));
+                    tplBox.appendChild(card);
+                });
+            }
+
+            // 格式卡：Markdown 进步 2 选内容模板；JSON 就地导出
+            modal.querySelectorAll('.' + CLS.FMT_BTN).forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (btn.dataset.format === 'json') { finishJson(); return; }
+                    showTemplateStep();
+                });
+            });
+            backBtn.addEventListener('click', () => showContentStep(true));
+            q(CLS.CANCEL_DLG).addEventListener('click', () => { closeDialog(); });   // 回到选择态（不退出）
+            modal.querySelector('.ds-md-dlg-close').addEventListener('click', () => { closeDialog(); });
+            modal.addEventListener('click', (e) => { if (e.target === modal) closeDialog(); });
+
+            const onKey = (e) => { if (e.key === 'Escape') closeDialog(); };
+            document.addEventListener('keydown', onKey);
+            dialogCleanup = () => document.removeEventListener('keydown', onKey);
+
+            showContentStep();
+            document.body.appendChild(modal);
+            dialogEl = modal;
+            return true;
+        }
+
+        function closeDialog() {
+            if (dialogCleanup) { try { dialogCleanup(); } catch (e) { /* 忽略 */ } dialogCleanup = null; }
+            if (dialogEl) { try { dialogEl.remove(); } catch (e) { /* 忽略 */ } dialogEl = null; }
+        }
+
+        return { openDialog, clearPrefs };
+    }
+
+    function createMdSelection({ SEL, CLS }, { resolveAiContent, resolveUserRoot }, records, { openDialog }, { runExport }) {
+        const { msgsInDom, stableKeyOf, rememberMessages, orderedKeys, getRecord,
+            needsCodeViewSwitch, ensureCodeView } = records;
 
         // ---------- 右上角提示条（毛玻璃底 + 旋转环） ----------
         let noticeEl = null;
@@ -7215,47 +7551,11 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 setTimeout(() => { try { el.remove(); } catch (e) { /* 忽略 */ } }, 200);
             } catch (e) { try { el.remove(); } catch (e2) { /* 忽略 */ } }
         }
-
-        // ---------- 选择模式 ----------
-        // 勾选态：复选框注入 + 控制条 + 选中高亮。
-        const CLS = {
-            ACTIVE: 'ds-md-selection-active',
-            SCANNING: 'ds-md-selection-scanning',
-            CB_WRAP: 'ds-md-cb-wrap',
-            CB_USER: 'ds-md-cb-user',
-            CB_AI: 'ds-md-cb-ai',
-            CB: 'ds-md-checkbox',
-            SELECTED: 'ds-md-msg-selected',
-            SEL_USER: 'ds-md-msg-user',
-            SEL_AI: 'ds-md-msg-ai',
-            CONTROLS: 'ds-md-controls',
-            SELECT_ALL: 'ds-md-select-all',
-            SELECT_USER: 'ds-md-select-user',
-            SELECT_AI: 'ds-md-select-ai',
-            EXPORT_SEL: 'ds-md-export-selected',
-            CANCEL: 'ds-md-cancel-sel',
-            HINT: 'ds-md-sel-hint',
-            MODAL: 'ds-md-modal',
-            DIALOG: 'ds-md-dialog',
-            STEP_CONTENT: 'ds-md-step-content',
-            STEP_TEMPLATE: 'ds-md-step-template',
-            FMT_BTN: 'ds-md-fmt-btn',
-            TPL_CARD: 'ds-md-template-card',
-            REMEMBER: 'ds-md-remember',
-            BACK: 'ds-md-back',
-            ACTIONS: 'ds-md-dlg-actions',
-            CANCEL_DLG: 'ds-md-dlg-cancel',
-            TITLE: 'ds-md-dlg-title',
-            SUB: 'ds-md-dlg-sub',
-        };
         const selectedKeys = new Set();      // 选中的**稳定键**（不是元素引用）
         let selectionActive = false;
         let selObserver = null;
         let controlsEl = null;
         let syncTimer = null;
-        let dialogEl = null;
-        let dialogCleanup = null;
-
         // ---------- 会话守卫 ----------
         // SPA 切换对话时，消息 DOM 会被整段替换，但本单元的 sourceCache / orderList / selectedKeys
         // 仍是上一段对话的键。若不失效，导出会把两段对话拼在一起（稳定键还可能撞号）。
@@ -7267,9 +7567,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         let selectionSid = '';
         function resetSelectionCache() {
             selectedKeys.clear();
-            sourceCache.clear();
-            orderList.clear();
-            scanDone = false;
+            records.reset();
         }
         function guardSessionChange() {
             if (!selectionActive) return false;
@@ -7282,7 +7580,6 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             return true;
         }
 
-        const msgsInDom = () => [...document.querySelectorAll(SEL.MESSAGE)];
 
         function attachCheckbox(msgEl, isUser, key) {
             if (!msgEl) return;
@@ -7418,7 +7715,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             // 文案判据是「页面上有没有可导出的消息」(total)，不是「选没选中」(n)。
             // 用 n 判会让刚进入勾选态的用户看到红字「当前页无对话内容」——而消息明明就在眼前。
             const hasContent = total > 0;
-            const complete = scanDone || !isVirtualized();
+            const complete = records.isComplete();
             if (hint) {
                 hint.textContent = hasContent ? '可手动勾选想要导出的内容' : '当前页无对话内容';
                 hint.classList.toggle('is-ok', hasContent);   // 有内容 → 灰字提示；无内容 → 红字警告
@@ -7435,12 +7732,16 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
         // 需要时先扫全对话（虚拟列表下才真正滚动；短对话直接标记完成）
         async function ensureScanned() {
             if (guardSessionChange()) return false;
-            if (scanDone) return true;
-            if (!isVirtualized()) { scanDone = true; rememberMessages(); return true; }
+            if (records.captureIfComplete()) return true;
             busyCount++;
             updateControls();
             try {
-                return await scanAll();
+                return await records.scanAll(scanning => {
+                    if (scanning) showNotice('正在扫描整段对话，请稍候…');
+                    else hideNotice();
+                    controlsEl?.classList.toggle(CLS.SCANNING, scanning);
+                    document.body.classList.toggle(CLS.SCANNING, scanning);
+                });
             } catch (e) {
                 console.warn('[deepseektool] 扫描对话失败：', e);
                 return false;
@@ -7464,7 +7765,7 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             if (!await ensureScanned()) return;
             selectedKeys.clear();
             orderedKeys().forEach(k => {
-                const rec = sourceCache.get(k);
+                const rec = getRecord(k);
                 if (rec && rec.role === role) selectedKeys.add(k);
             });
             syncCheckboxes();
@@ -7535,236 +7836,6 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             if (controlsEl) { try { controlsEl.remove(); } catch (e) { /* 忽略 */ } controlsEl = null; }
         }
 
-        // ---------- 模态框（两步：导出内容 → 内容模板） ----------
-        // 两步弹窗。本工具只有 Markdown 一种格式，故步 1 只列格式
-        // 不作为分叉条件（点格式即进入步 2），并把「记住我的选择」用于**预填**而非跳过模板步。
-        // 弹窗选项的唯一来源：用户上次勾了「记住我的选择」才生效；否则一律走硬编码默认值。
-        // 绝不回落读旧设置键 —— 那会让一个已从设置面板移除的开关继续隐形生效。
-        // 默认「导出思考过程 = 开」。
-        const DEFAULT_INCLUDE_REASONING = true;
-        const ALL_TEMPLATE_IDS = new Set(
-            [TEMPLATE_PLAIN.id].concat(TEMPLATES.map(t => t.id), QUESTION_TEMPLATES.map(t => t.id))
-        );
-        function currentPrefs() {
-            let saved = null;
-            try { saved = JSON.parse(GM_getValue(STORAGE_MD_EXPORT_PREFS, '') || 'null'); } catch (e) { saved = null; }
-            // 只有用户真的勾过「记住我的选择」才会有落库值；没有就用默认
-            const hasSaved = !!saved && typeof saved === 'object';
-            const s = hasSaved ? saved : {};
-            return {
-                includeReasoning: typeof s.includeReasoning === 'boolean' ? s.includeReasoning : DEFAULT_INCLUDE_REASONING,
-                templateId: ALL_TEMPLATE_IDS.has(s.templateId) ? s.templateId : TEMPLATE_PLAIN.id,
-                remember: s.remember === true,
-            };
-        }
-        function savePrefs(p) {
-            try { GM_setValue(STORAGE_MD_EXPORT_PREFS, JSON.stringify(p)); } catch (e) { /* 忽略 */ }
-        }
-        // 清除记忆 = 清掉「记住我的选择」+ 一并归零 v1 遗留键（否则老用户会一直被隐形开关影响）
-        function clearPrefs() {
-            try { GM_setValue(STORAGE_MD_EXPORT_PREFS, ''); } catch (e) { /* 忽略 */ }
-            LEGACY_MD_KEYS.forEach(k => { try { GM_setValue(k, false); } catch (e) { /* 忽略 */ } });
-        }
-        const templateNameOf = (id) => {
-            if (!id) return '';
-            if (id === TEMPLATE_PLAIN.id) return TEMPLATE_PLAIN.name;
-            const hit = TEMPLATES.concat(QUESTION_TEMPLATES).find(t => t.id === id);
-            return hit ? hit.name : '';
-        };
-
-        function openDialog() {
-            // 从缓存取记录（可能包含已滚出视野的消息）—— 这正是长对话能导全的原因
-            const recs = orderedKeys().filter(k => selectedKeys.has(k)).map(k => sourceCache.get(k)).filter(Boolean);
-            if (!recs.length) { showToast('请先选择要导出的消息'); return; }
-            closeDialog();
-
-            const hasUser = recs.some(r => r.role === 'user');
-            const hasAi = recs.some(r => r.role === 'assistant');
-            const nUser = recs.filter(r => r.role === 'user').length;
-            const nAi = recs.length - nUser;
-            const prefs = currentPrefs();
-            const tplList = templatesFor(hasUser, hasAi);
-            const previewTexts = extractPreview(recs);   // 模板卡缩微预览的素材（最多 2 组问答）
-
-            const modal = document.createElement('div');
-            modal.className = CLS.MODAL;
-            modal.innerHTML = `
-                <div class="${CLS.DIALOG}" role="dialog" aria-modal="true" aria-label="导出对话内容">
-                    <div class="ds-md-dlg-header">
-                        <h2 class="${CLS.TITLE}">选择导出内容</h2>
-                        <button type="button" class="ds-md-dlg-close" aria-label="关闭">✕</button>
-                    </div>
-                    <div class="ds-md-dlg-body">
-                        <div class="ds-md-step ${CLS.STEP_CONTENT}">
-                            <p class="${CLS.SUB}">即将导出 ${recs.length} 条消息（提问 ${nUser} 条 · 回答 ${nAi} 条）：</p>
-                            <div class="ds-md-field">
-                                <div class="ds-md-field-label">导出格式</div>
-                                <div class="ds-md-format-options">
-                                    <button type="button" class="${CLS.FMT_BTN} is-active" data-format="md"><span>Markdown</span></button>
-                                    <button type="button" class="${CLS.FMT_BTN}" data-format="json"><span>JSON</span></button>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="ds-md-step ${CLS.STEP_TEMPLATE}" style="display:none">
-                            <div class="ds-md-tpl-head">
-                                <button type="button" class="${CLS.BACK}">‹ 返回</button>
-                                <p class="${CLS.SUB} ds-md-tpl-sub">点击所需模板即可导出：</p>
-                            </div>
-                            <div class="ds-md-template-options"></div>
-                        </div>
-                    </div>
-                    <div class="ds-md-dlg-footer">
-                        <div class="ds-md-footer-left">
-                            <label class="ds-md-opt"><input type="checkbox" class="ds-md-switch ds-md-chk-reasoning"><span>导出思考过程</span><em class="ds-md-hint">需页面上展开过「已思考」</em></label>
-                            <label class="${CLS.REMEMBER}"><input type="checkbox" class="ds-md-chk-remember"><span>记住我的选择，后续不再询问</span></label>
-                        </div>
-                        <div class="${CLS.ACTIONS}">
-                            <button type="button" class="${CLS.CANCEL_DLG}">重新选择</button>
-                        </div>
-                    </div>
-                </div>`;
-
-            const q = (s) => modal.querySelector('.' + s);
-            const stepContent = q(CLS.STEP_CONTENT);
-            const stepTemplate = q(CLS.STEP_TEMPLATE);
-            const titleEl = q(CLS.TITLE);
-            const subEl = q(CLS.SUB);
-            const tplSub = modal.querySelector('.ds-md-tpl-sub');
-            const tplBox = modal.querySelector('.ds-md-template-options');
-            const rememberWrap = q(CLS.REMEMBER);
-            const rememberChk = modal.querySelector('.ds-md-chk-remember');
-            const actions = q(CLS.ACTIONS);
-            const reasoningChk = modal.querySelector('.ds-md-chk-reasoning');
-            const backBtn = q(CLS.BACK);
-
-            // 预填（来自上次「记住我的选择」）
-            reasoningChk.checked = prefs.includeReasoning;
-            rememberChk.checked = prefs.remember;
-
-            const readOpts = () => ({
-                includeReasoning: !!reasoningChk.checked,
-                templateId: null,
-            });
-
-            const persist = (templateId) => {
-                // 未勾选 = 用户明确表示「这次不要记住」→ 必须把既有记忆清掉。
-                // 只做「不写入」会让上一轮的 remember:true 继续生效，下次仍然预填（隐形状态）。
-                if (!rememberChk.checked) {
-                    try { GM_setValue(STORAGE_MD_EXPORT_PREFS, ''); } catch (e) { /* 忽略 */ }
-                    return;
-                }
-                const o = readOpts();
-                savePrefs({ includeReasoning: o.includeReasoning, templateId, remember: true });
-            };
-
-            const finish = (templateId) => {
-                const o = readOpts();
-                o.templateId = templateId;
-                o.format = 'md';
-                persist(templateId);
-                // 必须先快照选中键：stopSelection() 会 clear() 掉 selectedKeys
-                const snapshot = new Set(selectedKeys);
-                closeDialog();
-                stopSelection();
-                runExport(o, snapshot);
-            };
-
-            // JSON 是结构化数据，没有「内容模板」这一层 → 点格式即导出，不进步 2。
-            // 因此这里**不写偏好**：remember 开关在步 1 是隐藏的，落库等于让看不见的控件改写记忆。
-            const finishJson = () => {
-                const o = readOpts();
-                o.templateId = null;
-                o.format = 'json';
-                const snapshot = new Set(selectedKeys);
-                closeDialog();
-                stopSelection();
-                runExport(o, snapshot);
-            };
-
-            const showContentStep = (animate) => {
-                stepContent.style.display = '';
-                stepTemplate.style.display = 'none';
-                titleEl.textContent = '选择导出内容';
-                subEl.textContent = `即将导出 ${recs.length} 条消息（提问 ${nUser} 条 · 回答 ${nAi} 条）：`;
-                actions.hidden = false;
-                rememberWrap.hidden = true;    // 步 1 还没选模板，无可记住的内容
-                modal.querySelector('.' + CLS.DIALOG).classList.remove('is-template-step');
-                // 仅「从模板步返回」时播滑入动画（首次打开不播）
-                if (animate) {
-                    stepContent.classList.add('step-slide-back');
-                    requestAnimationFrame(() => stepContent.classList.remove('step-slide-back'));
-                }
-            };
-            const showTemplateStep = () => {
-                stepContent.style.display = 'none';
-                stepTemplate.style.display = '';
-                titleEl.textContent = '选择内容模板';
-                if (tplSub) tplSub.textContent = '点击所需模板即可导出：';
-                actions.hidden = true;
-                rememberWrap.hidden = false;
-                modal.querySelector('.' + CLS.DIALOG).classList.add('is-template-step');
-                // 模板清单已按选中内容（是否只有提问）确定，与步 1 的选项无关
-                renderTemplates();
-                stepTemplate.classList.add('step-slide-in');
-                requestAnimationFrame(() => stepTemplate.classList.remove('step-slide-in'));
-            };
-
-            function renderTemplates() {
-                tplBox.innerHTML = '';
-                tplList.forEach(t => {
-                    const card = document.createElement('button');
-                    card.type = 'button';
-                    card.className = CLS.TPL_CARD;
-                    card.dataset.template = t.id;
-                    if (t.id === prefs.templateId) card.classList.add('is-remembered');
-                    // 结构：上半 = 132px 缩微预览，下半 = 名称 + 描述
-                    const pv = document.createElement('div');
-                    pv.className = 'ds-md-pv';
-                    pv.innerHTML = previewHtml(t.id, previewTexts);
-                    const info = document.createElement('div');
-                    info.className = 'ds-md-tpl-info';
-                    const nm = document.createElement('span');
-                    nm.className = 'ds-md-tpl-name';
-                    nm.textContent = t.name;
-                    const ds = document.createElement('span');
-                    ds.className = 'ds-md-tpl-desc';
-                    ds.textContent = t.desc;
-                    info.appendChild(nm);
-                    info.appendChild(ds);
-                    card.appendChild(pv);
-                    card.appendChild(info);
-                    card.addEventListener('click', () => finish(t.id));
-                    tplBox.appendChild(card);
-                });
-            }
-
-            // 格式卡：Markdown 进步 2 选内容模板；JSON 就地导出
-            modal.querySelectorAll('.' + CLS.FMT_BTN).forEach(btn => {
-                btn.addEventListener('click', () => {
-                    if (btn.dataset.format === 'json') { finishJson(); return; }
-                    showTemplateStep();
-                });
-            });
-            backBtn.addEventListener('click', () => showContentStep(true));
-            q(CLS.CANCEL_DLG).addEventListener('click', () => { closeDialog(); });   // 回到选择态（不退出）
-            modal.querySelector('.ds-md-dlg-close').addEventListener('click', () => { closeDialog(); });
-            modal.addEventListener('click', (e) => { if (e.target === modal) closeDialog(); });
-
-            const onKey = (e) => { if (e.key === 'Escape') closeDialog(); };
-            document.addEventListener('keydown', onKey);
-            dialogCleanup = () => document.removeEventListener('keydown', onKey);
-
-            showContentStep();
-            document.body.appendChild(modal);
-            dialogEl = modal;
-            return true;
-        }
-
-        function closeDialog() {
-            if (dialogCleanup) { try { dialogCleanup(); } catch (e) { /* 忽略 */ } dialogCleanup = null; }
-            if (dialogEl) { try { dialogEl.remove(); } catch (e) { /* 忽略 */ } dialogEl = null; }
-        }
-
         async function exportSelected() {
             if (guardSessionChange()) return false;
             if (!selectedKeys.size) { showToast('请先选择要导出的消息'); return false; }
@@ -7785,51 +7856,12 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
                 }
             } catch (e) { hideNotice(); }
             if (!selectedKeys.size) { showToast('请先选择要导出的消息'); return false; }
-            return openDialog();
-        }
-
-        function runExport(o, selSet) {
-            const isJson = !!o && o.format === 'json';
-            const picked = selSet instanceof Set ? selSet : new Set(selectedKeys);
-            let r;
-            try {
-                r = isJson
-                    ? buildJson({ includeReasoning: o.includeReasoning, selectedKeys: picked })
-                    : buildMarkdown({ includeReasoning: o.includeReasoning, templateId: o.templateId, selectedKeys: picked });
-            } catch (e) {
-                console.error('[deepseektool] 导出失败：', e);
-                showToast('导出失败：' + (e && e.message ? e.message : '未知错误'));
-                return false;
-            }
-            if (!r.ok) { showToast(r.error); return false; }
-            if (isJson) {
-                download(r.text, buildFilename('json'), 'application/json;charset=utf-8');
-                // 把实际生效的选项写进提示 —— 「怎么少了内容」这类疑问必须一眼可见，而不是静默发生
-                let jtip = `已导出 ${r.count} 条消息为 JSON`;
-                if (o.includeReasoning) {
-                    jtip += r.reasoningFound
-                        ? '（含思考过程，见 reasoning 字段）'
-                        : '；未发现「已思考」内容，需先在页面上展开过才会被导出';
-                }
-                if (r.pending < 0) jtip += '；对话较长，建议先点「全选」扫描后再导出';
-                showToast(jtip, (o.includeReasoning && !r.reasoningFound) || r.pending < 0 ? 5200 : 4200);
-                return true;
-            }
-            download(r.md, buildFilename('md'));
-            // 把实际生效的选项写进提示 —— 「怎么少了内容」这类疑问必须一眼可见，而不是静默发生
-            let tip = `已导出 ${r.count} 条消息为 Markdown`;
-            const extras = [];
-            if (o.includeReasoning) extras.push('含思考过程');
-            const tplName = templateNameOf(o.templateId);
-            if (tplName) extras.push('模板：' + tplName);
-            if (extras.length) tip += `（${extras.join(' · ')}）`;
-            // 勾了「导出思考过程」但一条都没取到 → 明确告知原因，不要静默无声
-            if (o.includeReasoning && !r.reasoningFound) {
-                tip += '；未发现「已思考」内容，需先在页面上展开过才会被导出';
-            }
-            if (r.pending < 0) tip += '；对话较长，建议先点「全选」扫描后再导出';
-            showToast(tip, (o.includeReasoning && !r.reasoningFound) || r.pending < 0 ? 5200 : 4200);
-            return true;
+            return openDialog(selectedKeys, options => {
+                // 退出选择会清空选中键，导出使用确认时的快照。
+                const snapshot = new Set(selectedKeys);
+                stopSelection();
+                runExport(options, snapshot);
+            });
         }
 
         // 菜单命令入口：直接进入勾选态
@@ -7838,10 +7870,37 @@ body.dark .ds-think-preview > .ds-think-preview-head { background-color: #212121
             return startSelection();
         }
 
+        return { beginExportFlow, startSelection, stopSelection, exportSelected, isSelecting: () => selectionActive };
+    }
+
+    // ==================== 对话导出（Markdown / JSON） ====================
+    // 对话 → Markdown / JSON 的完整导出链路。
+    //
+    // 链路：提取（页面 DOM → 语义 DOM）→ 规范化（公式/代码/列表/表格/噪音）
+    //       → 模板装饰 → 规则驱动转换（13 条规则，深度优先）→ 收尾归一 → Blob 下载
+    // JSON 走同一条提取与转换管线，只是把结果装进「一条消息一条记录」的结构，不再套模板。
+    //
+    // 若干刻意的设计取舍：
+    //   1. 自有属性统一带 data-ds-md-* 前缀，不与页面既有属性冲突；
+    //   2. 只依赖页面自身的 DOM 结构，不依赖任何注入式的运行时状态；
+    //   3. 转换引擎为自研规则表，不引入任何第三方 Markdown 库。
+    const mdExportUnit = (() => {
+        const common = createMdCommon();
+        const content = createMdContent(common);
+        const converter = createMdConverter(common);
+        const templates = createMdTemplates(common);
+        const preview = createMdPreview(common, content);
+        const records = createMdRecords(common, content);
+        const formats = createMdFormats(records, converter, content, templates);
+        const dialog = createMdDialog(common, records, templates, preview);
+        const selection = createMdSelection(common, content, records, dialog, formats);
+
         return {
-            beginExportFlow, startSelection, stopSelection, exportSelected, clearPrefs,
-            buildMarkdown, buildJson, isSelecting: () => selectionActive,
-            SEL, ATTR,
+            ...selection,
+            clearPrefs: dialog.clearPrefs,
+            buildMarkdown: formats.buildMarkdown,
+            buildJson: formats.buildJson,
+            SEL: common.SEL, ATTR: common.ATTR,
         };
     })();
 

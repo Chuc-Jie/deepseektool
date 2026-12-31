@@ -6,7 +6,8 @@
 - 本页用 `saveSetting(key, value)` 或 `saveSettings(entries)` 提交。跨页变更由 `syncSettings` 读取。两者均在整批更新后分发一次 `onSettingsChange(has)`，面板只在外部变更时通过 `onExternalSettingsChange` 刷新。仅重置时需要的清理放在 `onSettingsReset`。
 - `core/lifecycle.js` 提供 runtime.register；每个 id 唯一，按注册顺序初始化，反向销毁。init(signal) 的全局监听优先交给 signal；计时器、观察器在 destroy 中释放。同步钩子错误按功能记录，异步任务仍由功能处理。
 - `core/observer.js` 收集 records 与已连接的新增元素 added。功能按需实现 onMutation({ records, added }) 与 onSettingsChange(has)，勿在核心添加业务分支。
-- `features/` 中的表格、代码折叠、思考按职责分文件。对话导出、文件夹、代码图片导出保留私有闭包。按需触发的导出不需要常驻监听。
+- `features/` 中的表格、代码折叠、思考和对话导出按职责分文件。文件夹、代码图片导出保留私有闭包。按需触发的导出不需要常驻监听。
+- `features/markdown/index.js` 组装对话导出，保留 `mdExportUnit` 入口。新增模块在 `modules.json` 里放到入口之前。记录缓存归 `records.js` 管理，选择状态归 `selection.js` 管理，确认导出时先复制选中键再退出选择。
 - `ui/` 包含样式、入口、设置与公共控件。各功能先注册，主入口最后启动观察器。
 
 修改后运行 `npm run build`，提交源码和根目录用户脚本，不提交 dist。`npm run check:user` 校验同步，`node tests/lifecycle.mjs` 验证异常隔离与清理，浏览器回归见 tests/README.md。

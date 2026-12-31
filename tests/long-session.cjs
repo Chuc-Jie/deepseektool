@@ -20,25 +20,31 @@ function load(name, marker, hooks) {
     assert.ok(source.includes(marker));
     vm.runInContext(source.replace(marker, hooks + '\n' + marker), context, { filename: name + '.js' });
 }
-load('markdown', 'return {\n            beginExportFlow', 'globalThis.chat = { syncCheckboxes, buildMarkdown, buildJson, start() { selectionActive = true; selectedKeys.add("ix:299"); } };');
+Object.assign(context, { MutationObserver: window.MutationObserver, clearTimeout, setTimeout });
+const chat = vm.runInContext(require('./markdown-source.cjs'), context);
 load('folder', 'return { on, off, schedule,', 'globalThis.folder = { renderFolders, refreshTags, nativeLinks, needsRefresh, data, dirty: () => treeDirty, bindTitleTip };');
-const { chat, folder } = context;
+const { folder } = context;
 const tokens = Array.from({ length: count }, (_, i) => `msg${String(i).padStart(4, '0')}`);
 document.body.innerHTML = tokens.map((v,i) => `<div class="ds-message"><div class="${i%2 ? 'ds-markdown' : 'ds-collapsible-text'}">${v}</div></div>`).join('');
 const query = document.querySelectorAll.bind(document);
 let scans = 0;
 document.querySelectorAll = selector => { if (selector === '.ds-message') scans++; return query(selector); };
-chat.start();
 console.time('sync');
-chat.syncCheckboxes();
+assert.equal(chat.startSelection(), true);
 console.timeEnd('sync');
 console.log({ scans });
+assert.equal(scans, 2); // 检查消息存在 + 同步勾选框
+query('.ds-message input')[299].click();
 assert.equal(query('input:checked').length, 1);
 assert.equal(query('input:checked')[0].dataset.mdKey, 'ix:299');
+const scansBeforeExport = scans;
 const json = JSON.parse(chat.buildJson().text);
 assert.deepEqual(json.messages.map(m => m.content), tokens);
 const md = chat.buildMarkdown();
 assert.deepEqual(md.md.match(/msg\d+/g), tokens);
+assert.equal(scans - scansBeforeExport, 2); // Markdown 和 JSON 各遍历一次
+chat.stopSelection();
+assert.equal(query('.ds-message input').length, 0);
 document.body.innerHTML = '<aside style="overflow-y:auto"><div id="dsFolderPanel"><div class="dsList"></div></div>' +
     Object.keys(links).map(id => `<a href="/a/chat/s/${id}"><div class="c08e6e93">chat${id}</div></a>`).join('') + '</aside>';
 const items = folder.nativeLinks();
@@ -56,7 +62,6 @@ assert.equal(query('.dsConvRow').length, 1000);
 assert.equal(query('.dsTag').length, 1000);
 assert.equal(query('[data-ds-archived]').length, 1000);
 assert.ok([...query('.dsCount')].every(node => node.textContent === '50'));
-assert.equal(scans, 3); // sync + Markdown + JSON
 assert.equal(query('.dsCount').length, folders.length);
 console.time('refresh');
 folder.refreshTags(items);

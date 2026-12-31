@@ -221,6 +221,17 @@ flowchart LR
 
 ### 5.7 对话导出（`mdExportUnit` 子闭包，v5.0.0 新增 / v5.2.0 增 JSON）
 
+源码位于 `src/features/markdown/`，由 `index.js` 组装各模块并注册生命周期。
+
+| 文件 | 职责 |
+| --- | --- |
+| `common.js` | 页面选择器、导出标记、样式类名和 DOM 工具 |
+| `content.js`、`converter.js` | 识别消息、规范化快照内容、按规则转换为 Markdown |
+| `records.js` | 稳定键、消息快照、顺序、虚拟列表扫描和代码视图切换 |
+| `templates.js`、`preview.js` | 模板清单、正文装饰和卡片预览 |
+| `selection.js`、`dialog.js` | 勾选与会话守卫、格式选择、模板确认和偏好保存 |
+| `formats.js` | 构建 Markdown 与 JSON、生成文件名、触发下载 |
+
 自包含闭包，**不引入任何第三方 Markdown 库**。总链路：**勾选 → 弹窗选格式 →（Markdown：内容模板）→ 转换 → 下载**。
 两种产物共用同一条提取与转换管线：Markdown 拼成一份文档，JSON 装成「一条消息一条记录」的结构。
 
